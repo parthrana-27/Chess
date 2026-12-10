@@ -148,6 +148,10 @@ function getServerStockfish(): Promise<ReturnType<typeof loadStockfish>> {
       reject(new Error('Server Stockfish initialization timed out.'));
     }, 10000);
 
+    // Emscripten inside stockfish-19-lite-single.js sets global.fetch = null in Node.js;
+    // preserve Node's native fetch so @google/genai continues to work.
+    const originalFetch = globalThis.fetch;
+
     const engine = loadStockfish('lite-single', (line: string) => {
       const trimmed = line.trim();
       if (trimmed === 'uciok') {
@@ -155,6 +159,9 @@ function getServerStockfish(): Promise<ReturnType<typeof loadStockfish>> {
         return;
       }
       if (trimmed === 'readyok' && !serverSfEngine) {
+        if (originalFetch && typeof globalThis.fetch !== 'function') {
+          globalThis.fetch = originalFetch;
+        }
         clearTimeout(timer);
         serverSfEngine = engine;
         setTimeout(() => resolve(engine), 0);
@@ -164,6 +171,10 @@ function getServerStockfish(): Promise<ReturnType<typeof loadStockfish>> {
         serverSfListener(trimmed);
       }
     });
+
+    if (originalFetch && typeof globalThis.fetch !== 'function') {
+      globalThis.fetch = originalFetch;
+    }
 
     engine.processCommand('uci');
   });
