@@ -59,11 +59,20 @@ npm install
 
 ### 2. Configure Environment Variables
 
-Copy [`.env.example`](.env.example) to `.env` and set your Gemini API key (required for `POST /api/coach`):
+Copy [`.env.example`](.env.example) to `.env` and set your Gemini API key (required for `POST /api/coach`) and optional `VITE_FIREBASE_*` variables (required for Google Sign-In & Firestore sync):
 
 ```env
 GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
 APP_URL="http://localhost:3000"
+
+VITE_FIREBASE_API_KEY="YOUR_FIREBASE_API_KEY"
+VITE_FIREBASE_AUTH_DOMAIN="your-project.firebaseapp.com"
+VITE_FIREBASE_PROJECT_ID="your-project"
+VITE_FIREBASE_STORAGE_BUCKET="your-project.firebasestorage.app"
+VITE_FIREBASE_MESSAGING_SENDER_ID="YOUR_SENDER_ID"
+VITE_FIREBASE_APP_ID="YOUR_APP_ID"
+VITE_FIREBASE_MEASUREMENT_ID=""
+VITE_FIREBASE_FIRESTORE_DATABASE_ID="(default)"
 ```
 
 > **Note:** All client-side features—including the Opening Explorer, Training Arena, Opening Traps, Repertoire Builder, and live browser **Stockfish 19** analysis—work without `GEMINI_API_KEY`. Only the AI Coach chat (`POST /api/coach`) requires `GEMINI_API_KEY` (returns HTTP `503` if unset).
@@ -155,8 +164,9 @@ $env:NODE_ENV = "production"; npm run start
 │   ├── index.css               # Tailwind v4 styles & theme tokens
 │   └── main.tsx                # React root entrypoint
 ├── server.ts                   # Express server (Vite middleware, /api/stockfish, /api/coach)
+├── firebase.json               # Firebase CLI config (Firestore rules/indexes & Google Auth)
 ├── firestore.rules             # Firestore security rules
-├── firebase-applet-config.json # Firebase client configuration
+├── firestore.indexes.json      # Firestore composite indexes
 ├── firebase-blueprint.json     # Firestore data schema blueprint
 ├── security_spec.md            # Security invariants and adversarial test cases
 ├── eslint.config.mjs           # ESLint flat config for Firestore rules

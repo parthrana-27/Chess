@@ -371,7 +371,7 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Sync user profile to Firestore when signed in with verified Google account
   const persistProfileToFirestore = useCallback(
     async (uid: string, next: UserProgressState, isCreate: boolean) => {
-      if (!auth.currentUser?.emailVerified) return;
+      if (!auth?.currentUser?.emailVerified || !db) return;
       const profileRef = doc(db, 'users', uid);
       try {
         const payload = {
@@ -402,6 +402,11 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   // Firebase Auth listener & one-time Firestore hydration
   useEffect(() => {
+    if (!auth || !db) {
+      setAuthReady(true);
+      return;
+    }
+    const firestore = db;
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
@@ -409,19 +414,19 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       const uid = firebaseUser.uid;
       try {
-        const profileSnap = await getDoc(doc(db, 'users', uid));
+        const profileSnap = await getDoc(doc(firestore, 'users', uid));
         if (profileSnap.exists()) {
           const data = profileSnap.data();
           const [repSnap, masterySnap, sessSnap] = await Promise.all([
             getDocs(
-              query(collection(db, 'users', uid, 'repertoires'), where('ownerId', '==', uid), limit(40))
+              query(collection(firestore, 'users', uid, 'repertoires'), where('ownerId', '==', uid), limit(40))
             ),
             getDocs(
-              query(collection(db, 'users', uid, 'mastery'), where('ownerId', '==', uid), limit(30))
+              query(collection(firestore, 'users', uid, 'mastery'), where('ownerId', '==', uid), limit(30))
             ),
             getDocs(
               query(
-                collection(db, 'users', uid, 'sessions'),
+                collection(firestore, 'users', uid, 'sessions'),
                 where('ownerId', '==', uid),
                 orderBy('createdAt', 'desc'),
                 limit(40)
@@ -634,7 +639,7 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           sessions: [sessionRecord, ...prev.sessions].slice(0, 60),
         };
 
-        if (user?.emailVerified) {
+        if (user?.emailVerified && db) {
           const uid = user.uid;
           void persistProfileToFirestore(uid, nextState, false).catch(() => {});
           void setDoc(doc(db, 'users', uid, 'mastery', input.openingId), {
@@ -705,7 +710,7 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           unlockedAchievementIds: Array.from(unlocked).slice(0, 30),
         };
 
-        if (user?.emailVerified) {
+        if (user?.emailVerified && db) {
           const uid = user.uid;
           void setDoc(doc(db, 'users', uid, 'repertoires', id), {
             ownerId: uid,
@@ -739,7 +744,7 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ...prev,
         repertoires: prev.repertoires.filter((r) => r.id !== lineId),
       }));
-      if (user?.emailVerified) {
+      if (user?.emailVerified && db) {
         void deleteDoc(doc(db, 'users', user.uid, 'repertoires', lineId)).catch(() => {});
       }
     },
