@@ -1,0 +1,19 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "OpeningIQ",
+        "supportEmail": "parthforyaa27@gmail.com",
+        "authorizedRedirectUris": [
+          "https://chess-62de7.firebaseapp.com/__/auth/handler",
+          "http://localhost:3000/__/auth/handler",
+          "http://localhost:3000"
+        ]
+      }
+    }
+  }
+}

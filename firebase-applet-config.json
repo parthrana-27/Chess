@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0746729460",
-  "appId": "1:122777894756:web:ba85b1500d655d10c38471",
-  "apiKey": "AIzaSyAgdhDrANdYg-pfQ9_INtPCJfIlrnPF9uU",
-  "authDomain": "gen-lang-client-0746729460.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-cb61a0b7-97ea-435e-b5c2-92cd8d6a77a8",
-  "storageBucket": "gen-lang-client-0746729460.firebasestorage.app",
-  "messagingSenderId": "122777894756",
-  "measurementId": "",
-  "oAuthClientId": "122777894756-dpgf63kg98rv01q7ulpr4ih66bj31v5g.apps.googleusercontent.com",
+  "projectId": "chess-62de7",
+  "appId": "1:1012244375421:web:498ae164b42b9178a9ce14",
+  "apiKey": "AIzaSyDz36iSaMH-SHLonji4DFxIifI1GUWhcCA",
+  "authDomain": "chess-62de7.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "chess-62de7.firebasestorage.app",
+  "messagingSenderId": "1012244375421",
+  "measurementId": "G-SPCY54Z5GP",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }
