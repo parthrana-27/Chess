@@ -95,6 +95,23 @@ export interface EngineEvaluation {
   summary: string;
 }
 
+export interface StockfishCandidateLine {
+  multipv: number;
+  centipawns: number;
+  mateIn: number | null;
+  scoreLabel: string;
+  bestMoveSan: string;
+  bestMoveFrom: string;
+  bestMoveTo: string;
+  pv: string[];
+  depth: number;
+}
+
+export interface StockfishEvaluation extends EngineEvaluation {
+  engine: 'Stockfish 19' | 'Local Heuristic';
+  topLines: StockfishCandidateLine[];
+}
+
 export interface RepertoireLine {
   id: string;
   ownerId: string;
