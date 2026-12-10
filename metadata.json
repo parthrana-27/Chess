@@ -1,0 +1,6 @@
+{
+  "name": "OpeningIQ — Master the First Move",
+  "description": "Interactive chess opening learning platform with 3-column analysis workspace, branching variation trees, gamified training arena, repertoire builder, analytics dashboard, and position-grounded AI Chess Coach.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

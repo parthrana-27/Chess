@@ -1,0 +1,307 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user chess progression, XP, streaks, bookmarks, achievements, and preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "xp": {
+          "type": "number"
+        },
+        "level": {
+          "type": "number"
+        },
+        "currentStreak": {
+          "type": "number"
+        },
+        "longestStreak": {
+          "type": "number"
+        },
+        "lastTrainedDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "totalSessions": {
+          "type": "number"
+        },
+        "totalMovesAttempted": {
+          "type": "number"
+        },
+        "totalMovesCorrect": {
+          "type": "number"
+        },
+        "bookmarkedOpeningIds": {
+          "type": "array",
+          "description": "Up to 30 bookmarked opening slugs."
+        },
+        "unlockedAchievementIds": {
+          "type": "array",
+          "description": "Up to 30 unlocked achievement IDs."
+        },
+        "boardTheme": {
+          "type": "string",
+          "enum": ["obsidian", "emerald", "walnut", "slate"],
+          "maxLength": 32
+        },
+        "soundEnabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "xp",
+        "level",
+        "currentStreak",
+        "longestStreak",
+        "lastTrainedDate",
+        "totalSessions",
+        "totalMovesAttempted",
+        "totalMovesCorrect",
+        "bookmarkedOpeningIds",
+        "unlockedAchievementIds",
+        "boardTheme",
+        "soundEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RepertoireLine": {
+      "title": "RepertoireLine",
+      "description": "A user's saved or custom White/Black opening repertoire line with PGN, notes, and spaced repetition metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "color": {
+          "type": "string",
+          "enum": ["white", "black"],
+          "maxLength": 10
+        },
+        "eco": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "openingId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "pgn": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "moves": {
+          "type": "array",
+          "description": "Up to 60 SAN moves."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "masteryScore": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "mistakeCount": {
+          "type": "number"
+        },
+        "nextReviewAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "color",
+        "eco",
+        "openingId",
+        "pgn",
+        "moves",
+        "notes",
+        "masteryScore",
+        "reviewCount",
+        "mistakeCount",
+        "nextReviewAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OpeningMastery": {
+      "title": "OpeningMastery",
+      "description": "Per-opening spaced repetition and mastery record for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "openingId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "masteryPercent": {
+          "type": "number"
+        },
+        "sessionsCompleted": {
+          "type": "number"
+        },
+        "correctMoves": {
+          "type": "number"
+        },
+        "totalMoves": {
+          "type": "number"
+        },
+        "easeFactor": {
+          "type": "number"
+        },
+        "intervalDays": {
+          "type": "number"
+        },
+        "nextReviewDate": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "weakMoveIndices": {
+          "type": "array",
+          "description": "Up to 40 ply indices where mistakes occurred."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "openingId",
+        "masteryPercent",
+        "sessionsCompleted",
+        "correctMoves",
+        "totalMoves",
+        "easeFactor",
+        "intervalDays",
+        "nextReviewDate",
+        "weakMoveIndices",
+        "updatedAt"
+      ]
+    },
+    "TrainingSession": {
+      "title": "TrainingSession",
+      "description": "Immutable training session log entry for dashboard analytics and daily streaks.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "openingId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "openingName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["guided", "memorize", "guess", "spaced", "trap"],
+          "maxLength": 20
+        },
+        "color": {
+          "type": "string",
+          "enum": ["white", "black"],
+          "maxLength": 10
+        },
+        "accuracy": {
+          "type": "number"
+        },
+        "correctMoves": {
+          "type": "number"
+        },
+        "totalMoves": {
+          "type": "number"
+        },
+        "xpEarned": {
+          "type": "number"
+        },
+        "dateKey": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "openingId",
+        "openingName",
+        "mode",
+        "color",
+        "accuracy",
+        "correctMoves",
+        "totalMoves",
+        "xpEarned",
+        "dateKey",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user chess progression profile, streaks, XP, bookmarks, and preferences."
+    },
+    "/users/{userId}/repertoires/{repertoireId}": {
+      "schema": { "$ref": "#/entities/RepertoireLine" },
+      "description": "User's custom and saved White/Black opening repertoire lines."
+    },
+    "/users/{userId}/mastery/{openingId}": {
+      "schema": { "$ref": "#/entities/OpeningMastery" },
+      "description": "Per-opening spaced repetition mastery records owned by the user."
+    },
+    "/users/{userId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TrainingSession" },
+      "description": "Immutable training session history entries owned by the user."
+    }
+  }
+}

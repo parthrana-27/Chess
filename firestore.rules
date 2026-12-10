@@ -1,0 +1,247 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened reusable primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function hasParentProfile(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 64));
+    }
+
+    function isValidNumberList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || listVal[0] is number);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'xp', 'level', 'currentStreak', 'longestStreak',
+        'lastTrainedDate', 'totalSessions', 'totalMovesAttempted', 'totalMovesCorrect',
+        'bookmarkedOpeningIds', 'unlockedAchievementIds', 'boardTheme', 'soundEnabled',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid', 'displayName', 'xp', 'level', 'currentStreak', 'longestStreak',
+        'lastTrainedDate', 'totalSessions', 'totalMovesAttempted', 'totalMovesCorrect',
+        'bookmarkedOpeningIds', 'unlockedAchievementIds', 'boardTheme', 'soundEnabled',
+        'createdAt', 'updatedAt'
+      ])
+      && data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid)
+      && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+      && data.xp is number && data.xp >= 0 && data.xp <= 10000000
+      && data.level is number && data.level >= 1 && data.level <= 500
+      && data.currentStreak is number && data.currentStreak >= 0 && data.currentStreak <= 10000
+      && data.longestStreak is number && data.longestStreak >= 0 && data.longestStreak <= 10000
+      && data.lastTrainedDate is string && data.lastTrainedDate.size() <= 16
+      && data.totalSessions is number && data.totalSessions >= 0 && data.totalSessions <= 1000000
+      && data.totalMovesAttempted is number && data.totalMovesAttempted >= 0 && data.totalMovesAttempted <= 10000000
+      && data.totalMovesCorrect is number && data.totalMovesCorrect >= 0 && data.totalMovesCorrect <= data.totalMovesAttempted
+      && isValidStringList(data.bookmarkedOpeningIds, 30)
+      && isValidStringList(data.unlockedAchievementIds, 30)
+      && data.boardTheme is string && data.boardTheme.size() <= 32 && data.boardTheme in ['obsidian', 'emerald', 'walnut', 'slate']
+      && data.soundEnabled is bool
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidRepertoireLine(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'color', 'eco', 'openingId', 'pgn', 'moves', 'notes',
+        'masteryScore', 'reviewCount', 'mistakeCount', 'nextReviewAt', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'color', 'eco', 'openingId', 'pgn', 'moves', 'notes',
+        'masteryScore', 'reviewCount', 'mistakeCount', 'nextReviewAt', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+      && data.color is string && data.color.size() <= 10 && data.color in ['white', 'black']
+      && data.eco is string && data.eco.size() <= 10
+      && data.openingId is string && data.openingId.size() <= 64
+      && data.pgn is string && data.pgn.size() <= 2000
+      && isValidStringList(data.moves, 60)
+      && data.notes is string && data.notes.size() <= 1000
+      && data.masteryScore is number && data.masteryScore >= 0 && data.masteryScore <= 100
+      && data.reviewCount is number && data.reviewCount >= 0 && data.reviewCount <= 100000
+      && data.mistakeCount is number && data.mistakeCount >= 0 && data.mistakeCount <= 100000
+      && data.nextReviewAt is string && data.nextReviewAt.size() <= 40
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidOpeningMastery(data, userId, openingId) {
+      return data.keys().hasAll([
+        'ownerId', 'openingId', 'masteryPercent', 'sessionsCompleted',
+        'correctMoves', 'totalMoves', 'easeFactor', 'intervalDays',
+        'nextReviewDate', 'weakMoveIndices', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'openingId', 'masteryPercent', 'sessionsCompleted',
+        'correctMoves', 'totalMoves', 'easeFactor', 'intervalDays',
+        'nextReviewDate', 'weakMoveIndices', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.openingId is string && data.openingId == openingId && isValidId(data.openingId)
+      && data.masteryPercent is number && data.masteryPercent >= 0 && data.masteryPercent <= 100
+      && data.sessionsCompleted is number && data.sessionsCompleted >= 0 && data.sessionsCompleted <= 100000
+      && data.correctMoves is number && data.correctMoves >= 0 && data.correctMoves <= 1000000
+      && data.totalMoves is number && data.totalMoves >= 0 && data.totalMoves <= 1000000
+      && data.easeFactor is number && data.easeFactor >= 1.3 && data.easeFactor <= 4.0
+      && data.intervalDays is number && data.intervalDays >= 0 && data.intervalDays <= 3650
+      && data.nextReviewDate is string && data.nextReviewDate.size() <= 16
+      && isValidNumberList(data.weakMoveIndices, 40)
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidTrainingSession(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'openingId', 'openingName', 'mode', 'color',
+        'accuracy', 'correctMoves', 'totalMoves', 'xpEarned', 'dateKey', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'openingId', 'openingName', 'mode', 'color',
+        'accuracy', 'correctMoves', 'totalMoves', 'xpEarned', 'dateKey', 'createdAt'
+      ])
+      && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
+      && data.openingId is string && data.openingId.size() >= 1 && data.openingId.size() <= 64
+      && data.openingName is string && data.openingName.size() >= 1 && data.openingName.size() <= 100
+      && data.mode is string && data.mode.size() <= 20 && data.mode in ['guided', 'memorize', 'guess', 'spaced', 'trap']
+      && data.color is string && data.color.size() <= 10 && data.color in ['white', 'black']
+      && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
+      && data.correctMoves is number && data.correctMoves >= 0 && data.correctMoves <= 500
+      && data.totalMoves is number && data.totalMoves >= 1 && data.totalMoves <= 500
+      && data.xpEarned is number && data.xpEarned >= 0 && data.xpEarned <= 5000
+      && data.dateKey is string && data.dateKey.size() <= 16
+      && data.createdAt is timestamp;
+    }
+
+    // User profile (strictly private to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'xp', 'level', 'currentStreak', 'longestStreak',
+            'lastTrainedDate', 'totalSessions', 'totalMovesAttempted', 'totalMovesCorrect',
+            'bookmarkedOpeningIds', 'unlockedAchievementIds', 'boardTheme', 'soundEnabled', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      match /repertoires/{repertoireId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(repertoireId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(repertoireId)
+          && isValidRepertoireLine(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasParentProfile(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(repertoireId)
+          && isValidRepertoireLine(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'color', 'eco', 'openingId', 'pgn', 'moves', 'notes',
+              'masteryScore', 'reviewCount', 'mistakeCount', 'nextReviewAt', 'updatedAt'
+            ])
+          )
+          && hasParentProfile(userId);
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(repertoireId) && hasParentProfile(userId);
+      }
+
+      match /mastery/{openingId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(openingId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(openingId)
+          && isValidOpeningMastery(incoming(), userId, openingId)
+          && incoming().updatedAt == request.time
+          && hasParentProfile(userId);
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(openingId)
+          && isValidOpeningMastery(incoming(), userId, openingId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().openingId == existing().openingId
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'masteryPercent', 'sessionsCompleted', 'correctMoves', 'totalMoves',
+              'easeFactor', 'intervalDays', 'nextReviewDate', 'weakMoveIndices', 'updatedAt'
+            ])
+          )
+          && hasParentProfile(userId);
+        allow delete: if false;
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(sessionId)
+          && isValidTrainingSession(incoming(), userId)
+          && incoming().createdAt == request.time
+          && hasParentProfile(userId);
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}
