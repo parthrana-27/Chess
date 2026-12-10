@@ -1,0 +1,97 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: 'Fraunces', Georgia, Cambria, serif;
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --surface-canvas: #fafaf8;
+  --surface-panel: #ffffff;
+  --surface-elevated: #f3f2ee;
+  --border-subtle: #e7e5e0;
+  --accent-primary: #14532d;
+  --accent-warm: #9a5b25;
+}
+
+.dark {
+  --surface-canvas: #0d1016;
+  --surface-panel: #141923;
+  --surface-elevated: #1b2230;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --accent-primary: #10b981;
+  --accent-warm: #d97706;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Crisp architectural card surface (clean solid white in light mode, matte slate in dark mode) */
+.glass-panel {
+  background: #ffffff;
+  border: 1px solid #e7e5e0;
+  box-shadow: 0 1px 2px rgba(20, 20, 18, 0.035);
+}
+
+.dark .glass-panel {
+  background: #141923;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+/* Subtle architectural coordinate grid strictly for light editorial accents */
+.chess-grid-pattern {
+  background-image: radial-gradient(rgba(28, 25, 23, 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.dark .chess-grid-pattern {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clean minimalist scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
