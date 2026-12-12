@@ -22,9 +22,11 @@ import {
   X,
 } from 'lucide-react';
 import { OPENINGS } from './chess/openings';
+import type { ChessComOpeningWeakness } from './chess/chessCom';
 import type { AppView, OpeningData, RepertoireLine, SideColor } from './chess/types';
 import { useProgress } from './context/ProgressContext';
 import type { CoachPositionContext } from './views/CoachView';
+import type { ReviewGameRequest } from './views/ReviewView';
 import { cn } from './lib/utils';
 
 const LandingView = lazy(() =>
@@ -97,6 +99,7 @@ export default function App() {
     key: number;
   }>({ key: 0 });
   const [coachContext, setCoachContext] = useState<CoachPositionContext | null>(null);
+  const [reviewRequest, setReviewRequest] = useState<ReviewGameRequest | null>(null);
 
   // Global search & modals
   const [globalSearch, setGlobalSearch] = useState('');
@@ -183,6 +186,30 @@ export default function App() {
   const handleAskCoach = (ctx: CoachPositionContext) => {
     setCoachContext(ctx);
     setView('coach');
+  };
+
+  const handleReviewGame = (pgn: string, orientation: SideColor) => {
+    setReviewRequest({ pgn, orientation, key: Date.now() });
+    setView('review');
+  };
+
+  const handleDrillWeakness = (weakness: ChessComOpeningWeakness) => {
+    const matched = weakness.matchedOpeningId
+      ? OPENINGS.find((o) => o.id === weakness.matchedOpeningId)
+      : undefined;
+    if (matched && weakness.color === matched.color) {
+      setActiveOpening(matched);
+      setTrainingCustom({ key: Date.now() });
+    } else {
+      setActiveOpening(matched ?? OPENINGS[0]);
+      setTrainingCustom({
+        moves: weakness.sampleMoves,
+        color: weakness.color,
+        label: `${weakness.openingName} (${weakness.eco})`,
+        key: Date.now(),
+      });
+    }
+    setView('training');
   };
 
   // LANDING PAGE SHELL (Clean 3-zone top bar)
@@ -555,6 +582,9 @@ export default function App() {
                 mode="overview"
                 onSelectOpening={handleSelectOpening}
                 onNavigateTraining={() => setView('training')}
+                onDrillWeakness={handleDrillWeakness}
+                onReviewGame={handleReviewGame}
+                onAskCoach={handleAskCoach}
               />
             )}
             {view === 'statistics' && (
@@ -562,6 +592,9 @@ export default function App() {
                 mode="statistics"
                 onSelectOpening={handleSelectOpening}
                 onNavigateTraining={() => setView('training')}
+                onDrillWeakness={handleDrillWeakness}
+                onReviewGame={handleReviewGame}
+                onAskCoach={handleAskCoach}
               />
             )}
             {view === 'explorer' && (
@@ -591,7 +624,12 @@ export default function App() {
                 onOpenOpening={(op) => handleSelectOpening(op, 'workspace')}
               />
             )}
-            {view === 'review' && <ReviewView onAskCoach={handleAskCoach} />}
+            {view === 'review' && (
+              <ReviewView
+                onAskCoach={handleAskCoach}
+                initialReviewRequest={reviewRequest}
+              />
+            )}
             {view === 'coach' && <CoachView initialContext={coachContext} />}
             {view === 'settings' && <SettingsView />}
           </Suspense>

@@ -5,6 +5,16 @@ import { fileURLToPath } from 'url';
 import { Chess } from 'chess.js';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { evaluateFenWithStockfishNode } from './src/chess/stockfishNode.ts';
+import {
+  analyzeChessComOpenings,
+  isValidChessComUsername,
+  normalizeArchiveGame,
+  normalizeChessComUsername,
+  summarizeChessComRatings,
+  type ChessComGameSummary,
+  type ChessComSyncSnapshot,
+  type RawChessComArchiveGame,
+} from './src/chess/chessCom.ts';
 import { buildCoachPrompt, COACH_SYSTEM_INSTRUCTION } from './src/eval/coachPrompt.ts';
 import {
   runCoachEvalSuite,
@@ -267,6 +277,111 @@ app.post('/api/eval/coach', async (req, res) => {
     const message = error instanceof Error ? error.message : 'Coach eval run failed.';
     const status = message.includes('GEMINI_API_KEY') ? 503 : 500;
     return res.status(status).json({ error: message });
+  }
+});
+
+// Chess.com public profile, ratings, recent games & opening weakness endpoint
+app.get('/api/chesscom/player/:username', async (req, res) => {
+  try {
+    const username = normalizeChessComUsername(req.params.username ?? '');
+    if (!isValidChessComUsername(username)) {
+      return res.status(400).json({ error: 'Enter a valid Chess.com username (e.g. hikaru).' });
+    }
+
+    const headers = {
+      'User-Agent': 'OpeningIQ/1.0 (chess opening trainer)',
+      Accept: 'application/json',
+    };
+
+    const profileRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username)}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (profileRes.status === 404) {
+      return res.status(404).json({ error: `Chess.com player "${username}" was not found.` });
+    }
+    if (!profileRes.ok) {
+      return res.status(502).json({ error: `Chess.com API returned status ${profileRes.status}.` });
+    }
+
+    const profile = (await profileRes.json()) as {
+      username?: string;
+      name?: string;
+      avatar?: string;
+      title?: string;
+      url?: string;
+      country?: string;
+    };
+
+    const [statsRes, archivesRes] = await Promise.all([
+      fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username)}/stats`, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null),
+      fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username)}/games/archives`, {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null),
+    ]);
+
+    const statsJson =
+      statsRes && statsRes.ok ? ((await statsRes.json()) as Record<string, unknown>) : {};
+    const ratingSummary = summarizeChessComRatings(statsJson);
+
+    const archivesJson =
+      archivesRes && archivesRes.ok
+        ? ((await archivesRes.json()) as { archives?: string[] })
+        : { archives: [] };
+    const archiveUrls = Array.isArray(archivesJson.archives) ? archivesJson.archives.slice(-2).reverse() : [];
+
+    const recentGames: ChessComGameSummary[] = [];
+    for (const archiveUrl of archiveUrls) {
+      if (recentGames.length >= 40) break;
+      try {
+        const monthRes = await fetch(archiveUrl, {
+          headers,
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!monthRes.ok) continue;
+        const monthJson = (await monthRes.json()) as { games?: RawChessComArchiveGame[] };
+        const monthGames = Array.isArray(monthJson.games) ? [...monthJson.games].reverse() : [];
+        for (let i = 0; i < monthGames.length; i++) {
+          const normalized = normalizeArchiveGame(monthGames[i], username, i);
+          if (normalized) {
+            recentGames.push(normalized);
+            if (recentGames.length >= 40) break;
+          }
+        }
+      } catch {
+        // Ignore transient monthly archive failure and keep collected games
+      }
+    }
+
+    recentGames.sort((a, b) => b.endTime - a.endTime);
+
+    const countryMatch = typeof profile.country === 'string' ? profile.country.match(/\/([A-Z]{2})$/i) : null;
+    const snapshot: ChessComSyncSnapshot = {
+      username: profile.username ?? username,
+      displayName: profile.name?.trim() || profile.username || username,
+      avatarUrl: profile.avatar,
+      title: profile.title,
+      profileUrl: profile.url ?? `https://www.chess.com/member/${username}`,
+      countryCode: countryMatch ? countryMatch[1].toUpperCase() : undefined,
+      primaryTimeClass: ratingSummary.primaryTimeClass,
+      primaryRating: ratingSummary.primaryRating,
+      recommendedSparElo: ratingSummary.recommendedSparElo,
+      ratings: ratingSummary.ratings,
+      recentGames,
+      openingWeaknesses: analyzeChessComOpenings(recentGames),
+      syncedAtIso: new Date().toISOString(),
+    };
+
+    return res.json(snapshot);
+  } catch (error: unknown) {
+    console.error('Chess.com sync error:', error);
+    const message = error instanceof Error ? error.message : 'Unable to reach Chess.com public API.';
+    return res.status(502).json({ error: message });
   }
 });
 

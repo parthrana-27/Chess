@@ -1,3 +1,5 @@
+import type { ChessComSyncSnapshot } from './chessCom.ts';
+
 export type SideColor = 'white' | 'black';
 export type DifficultyLevel = 'Beginner' | 'Intermediate' | 'Advanced';
 export type PlayingStyle = 'Aggressive' | 'Positional' | 'Tactical' | 'Defensive';
@@ -182,4 +184,5 @@ export interface UserProgressState {
   repertoires: RepertoireLine[];
   sessions: TrainingSessionRecord[];
   solvedTrapIds: string[];
+  chessCom?: ChessComSyncSnapshot | null;
 }

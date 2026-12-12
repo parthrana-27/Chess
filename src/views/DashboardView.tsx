@@ -13,9 +13,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Chess } from 'chess.js';
 import {
   ArrowRight,
   Award,
+  Brain,
+  FileSearch,
   Flame,
   Play,
   Swords,
@@ -23,22 +26,31 @@ import {
   TrendingUp,
   Trophy,
 } from 'lucide-react';
+import type { ChessComOpeningWeakness } from '../chess/chessCom';
 import { OPENINGS } from '../chess/openings';
 import { ACHIEVEMENTS, calculateLevelFromXp } from '../chess/evaluator';
-import type { OpeningData } from '../chess/types';
+import type { OpeningData, SideColor } from '../chess/types';
+import { ChessComConnectCard } from '../components/ChessComConnectCard';
 import { useProgress } from '../context/ProgressContext';
 import { cn } from '../lib/utils';
+import type { CoachPositionContext } from './CoachView';
 
 interface DashboardViewProps {
   mode: 'overview' | 'statistics';
   onSelectOpening: (opening: OpeningData, target: 'workspace' | 'training') => void;
   onNavigateTraining: () => void;
+  onDrillWeakness?: (weakness: ChessComOpeningWeakness) => void;
+  onReviewGame?: (pgn: string, orientation: SideColor) => void;
+  onAskCoach?: (context: CoachPositionContext) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   mode,
   onSelectOpening,
   onNavigateTraining,
+  onDrillWeakness,
+  onReviewGame,
+  onAskCoach,
 }) => {
   const { progress, darkMode } = useProgress();
 
@@ -207,6 +219,122 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {whiteCount} White · {blackCount} Black repertoire lines
           </p>
         </div>
+      </div>
+
+      {/* Chess.com Profile Sync + Opening Weakness Finder */}
+      <div className="mb-8 space-y-6">
+        <ChessComConnectCard compact />
+
+        {progress.chessCom && progress.chessCom.openingWeaknesses.length > 0 && (
+          <div className="glass-panel rounded-2xl p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-stone-950 dark:text-white">
+                  Chess.com Opening Weakness Finder
+                </h2>
+                <p className="mt-0.5 text-xs text-stone-500 dark:text-slate-400">
+                  Lowest-scoring openings from @{progress.chessCom.username}’s last{' '}
+                  {progress.chessCom.recentGames.length} standard games — ranked for targeted auto-drills
+                </p>
+              </div>
+              <span className="rounded-lg border border-emerald-700/30 bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-semibold text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
+                Spar Target: {progress.chessCom.recommendedSparElo} ELO
+              </span>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              {progress.chessCom.openingWeaknesses.slice(0, 4).map((w) => {
+                const handleCoachFromWeakness = () => {
+                  if (!onAskCoach) return;
+                  const c = new Chess();
+                  for (const san of w.sampleMoves) {
+                    if (!c.move(san)) break;
+                  }
+                  onAskCoach({
+                    openingName: `${w.openingName} (Chess.com ${w.scoreRate}% score)`,
+                    eco: w.eco,
+                    fen: c.fen(),
+                    moveHistory: w.sampleMoves,
+                    evalSummary: `Chess.com record: ${w.wins}W-${w.losses}L-${w.draws}D as ${w.color}`,
+                    bestMove: '',
+                    pvLine: w.sampleMoves.join(' '),
+                  });
+                };
+
+                return (
+                  <div
+                    key={w.key}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-stone-200/90 bg-white/75 p-3.5 dark:border-slate-800 dark:bg-slate-950/60"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[11px] font-bold text-emerald-800 dark:text-emerald-400">
+                            {w.eco}
+                          </span>
+                          <span className="rounded bg-stone-200/80 px-1.5 py-0.5 font-mono text-[10px] uppercase text-stone-700 dark:bg-slate-800 dark:text-slate-300">
+                            {w.color}
+                          </span>
+                        </div>
+                        <div className="mt-1 font-display text-sm font-semibold text-stone-950 dark:text-white">
+                          {w.openingName}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div
+                          className={cn(
+                            'font-mono text-sm font-bold tabular-nums',
+                            w.scoreRate < 45
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-amber-700 dark:text-amber-300'
+                          )}
+                        >
+                          {w.scoreRate}% score
+                        </div>
+                        <div className="font-mono text-[10px] text-stone-500 dark:text-slate-400">
+                          {w.wins}W · {w.losses}L · {w.draws}D
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 border-t border-stone-200/70 pt-2.5 dark:border-slate-800/80">
+                      {onDrillWeakness && (
+                        <button
+                          type="button"
+                          onClick={() => onDrillWeakness(w)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-stone-950 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 dark:bg-white dark:text-stone-950"
+                        >
+                          <Swords className="h-3.5 w-3.5" />
+                          Auto-Drill
+                        </button>
+                      )}
+                      {onReviewGame && (
+                        <button
+                          type="button"
+                          onClick={() => onReviewGame(w.sampleGamePgn, w.color)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                        >
+                          <FileSearch className="h-3.5 w-3.5" />
+                          Review Loss
+                        </button>
+                      )}
+                      {onAskCoach && (
+                        <button
+                          type="button"
+                          onClick={handleCoachFromWeakness}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-700/35 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
+                        >
+                          <Brain className="h-3.5 w-3.5" />
+                          Fix w/ Coach
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Charts Row: Accuracy Trend + Mastery Radar */}

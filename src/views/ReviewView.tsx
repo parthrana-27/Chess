@@ -19,9 +19,11 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Cpu,
+  Download,
   FileSearch,
   Loader2,
   Play,
+  RefreshCw,
   Sparkles,
   Square,
 } from 'lucide-react';
@@ -41,8 +43,15 @@ import { streamCoachExplanation } from '../lib/coachStream';
 import { cn } from '../lib/utils';
 import type { CoachPositionContext } from './CoachView';
 
+export interface ReviewGameRequest {
+  pgn: string;
+  orientation?: SideColor;
+  key: number;
+}
+
 interface ReviewViewProps {
   onAskCoach: (context: CoachPositionContext) => void;
+  initialReviewRequest?: ReviewGameRequest | null;
 }
 
 const CLASSIFICATION_STYLES: Record<
@@ -71,8 +80,16 @@ const CLASSIFICATION_STYLES: Record<
   },
 };
 
-export const ReviewView: React.FC<ReviewViewProps> = ({ onAskCoach }) => {
-  const { progress, darkMode } = useProgress();
+export const ReviewView: React.FC<ReviewViewProps> = ({
+  onAskCoach,
+  initialReviewRequest,
+}) => {
+  const { progress, darkMode, syncChessComProfile } = useProgress();
+
+  const [ccInput, setCcInput] = useState(progress.chessCom?.username ?? '');
+  const [ccLoading, setCcLoading] = useState(false);
+  const [ccError, setCcError] = useState<string | null>(null);
+  const [showChessComGames, setShowChessComGames] = useState(Boolean(progress.chessCom?.recentGames.length));
 
   const [pgnInput, setPgnInput] = useState(SAMPLE_REVIEW_GAMES[0].pgn);
   const [pgnError, setPgnError] = useState<string | null>(null);
@@ -97,12 +114,34 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ onAskCoach }) => {
   const reviewAbortRef = useRef<AbortController | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
 
+  const handledRequestKeyRef = useRef<number | null>(null);
+
   useEffect(() => {
     return () => {
       reviewAbortRef.current?.abort();
       aiAbortRef.current?.abort();
     };
   }, []);
+
+  const fetchChessComGames = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = ccInput.trim() || progress.chessCom?.username || '';
+    if (!target) {
+      setCcError('Enter a Chess.com username.');
+      return;
+    }
+    setCcLoading(true);
+    setCcError(null);
+    try {
+      const snapshot = await syncChessComProfile(target);
+      setCcInput(snapshot.username);
+      setShowChessComGames(true);
+    } catch (err) {
+      setCcError(err instanceof Error ? err.message : 'Unable to fetch Chess.com games.');
+    } finally {
+      setCcLoading(false);
+    }
+  };
 
   const boardPositions = useMemo(() => {
     const c = new Chess();
@@ -209,6 +248,19 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ onAskCoach }) => {
     }
   };
 
+  useEffect(() => {
+    if (!initialReviewRequest || handledRequestKeyRef.current === initialReviewRequest.key) {
+      return;
+    }
+    handledRequestKeyRef.current = initialReviewRequest.key;
+    setPgnInput(initialReviewRequest.pgn);
+    if (initialReviewRequest.orientation) {
+      setOrientation(initialReviewRequest.orientation);
+    }
+    void startReview(initialReviewRequest.pgn);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialReviewRequest]);
+
   const handleExplainSelectedMove = async () => {
     if (!activePlyReview || aiLoading) return;
     aiAbortRef.current?.abort();
@@ -286,8 +338,100 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ onAskCoach }) => {
               Sample: {sample.title}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setShowChessComGames((v) => !v)}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors',
+              showChessComGames
+                ? 'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-slate-950'
+                : 'border-emerald-700/40 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+            )}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Chess.com Import
+          </button>
         </div>
       </div>
+
+      {/* Chess.com Quick Game Importer */}
+      {showChessComGames && (
+        <div className="glass-panel mb-5 rounded-2xl p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm font-semibold text-stone-950 dark:text-white">
+                Import Recent Chess.com Games
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-slate-400">
+                {progress.chessCom
+                  ? `Showing recent games for @${progress.chessCom.username}. Click any game to run full Stockfish blunder review.`
+                  : 'Fetch recent Rapid, Blitz, or Bullet games from any public Chess.com account.'}
+              </p>
+            </div>
+            <form onSubmit={(e) => void fetchChessComGames(e)} className="flex items-center gap-2">
+              <input
+                type="text"
+                value={ccInput}
+                onChange={(e) => setCcInput(e.target.value)}
+                placeholder="Chess.com username"
+                aria-label="Chess.com username for game import"
+                className="w-44 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs text-stone-900 focus:border-emerald-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={ccLoading}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-stone-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800 disabled:opacity-50 dark:bg-white dark:text-stone-950"
+              >
+                {ccLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                {ccLoading ? 'Fetching...' : 'Fetch Games'}
+              </button>
+            </form>
+          </div>
+          {ccError && <p className="mt-2 text-xs text-rose-600 dark:text-rose-400">{ccError}</p>}
+
+          {progress.chessCom && progress.chessCom.recentGames.length > 0 && (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {progress.chessCom.recentGames.slice(0, 8).map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  disabled={analyzing}
+                  onClick={() => {
+                    setPgnInput(g.pgn);
+                    setOrientation(g.userColor);
+                    void startReview(g.pgn);
+                  }}
+                  className="flex flex-col justify-between rounded-xl border border-stone-200/90 bg-white/80 p-2.5 text-left transition-colors hover:border-emerald-600/60 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-emerald-500/60"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span
+                      className={cn(
+                        'rounded px-1.5 py-0.5 font-mono font-bold uppercase',
+                        g.result === 'win'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : g.result === 'loss'
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'bg-stone-200 text-stone-700 dark:bg-slate-800 dark:text-slate-300'
+                      )}
+                    >
+                      {g.result}
+                    </span>
+                    <span className="font-mono text-[10px] uppercase text-stone-500 dark:text-slate-400">
+                      {g.timeClass} · {g.userColor}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 truncate text-xs font-semibold text-stone-950 dark:text-white">
+                    vs {g.opponentUsername} ({g.opponentRating || '?'})
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-stone-500 dark:text-slate-400">
+                    <span className="font-mono text-emerald-700 dark:text-emerald-400">{g.eco}</span> {g.openingName}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* PGN Input & Run Bar */}
       <div className="glass-panel mb-6 rounded-2xl p-4">

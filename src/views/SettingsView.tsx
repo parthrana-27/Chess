@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Keyboard, LogIn, LogOut, Moon, Sun, Volume2, VolumeX } from 'lucide-react';
 import type { BoardTheme } from '../chess/types';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
+import { ChessComConnectCard } from '../components/ChessComConnectCard';
 import { useProgress } from '../context/ProgressContext';
 import { cn } from '../lib/utils';
 
@@ -98,6 +99,9 @@ export const SettingsView: React.FC = () => {
             </div>
           </div>
         </section>
+
+        {/* Chess.com Public Profile Sync */}
+        <ChessComConnectCard />
 
         {/* Interface Theme & Audio */}
         <section className="glass-panel grid gap-4 rounded-2xl p-6 sm:grid-cols-2">

@@ -135,7 +135,8 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
   const sparAbortRef = useRef<AbortController | null>(null);
   const preserveSparMovesRef = useRef<string[] | null>(null);
 
-  const [sparElo, setSparElo] = useState<number | null>(1600);
+  const matchedChessComElo = progress.chessCom?.recommendedSparElo ?? null;
+  const [sparElo, setSparElo] = useState<number | null>(() => matchedChessComElo ?? 1600);
   const [sparMoves, setSparMoves] = useState<string[]>([]);
   const [sparThinking, setSparThinking] = useState(false);
   const [sparEvalSummary, setSparEvalSummary] = useState<string>('0.00 (Balanced)');
@@ -802,6 +803,21 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
                 Stockfish Strength
               </span>
               <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Select Stockfish ELO">
+                {matchedChessComElo !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setSparElo(matchedChessComElo)}
+                    title={`Matched to @${progress.chessCom?.username} (${progress.chessCom?.primaryTimeClass} ${progress.chessCom?.primaryRating ?? ''})`}
+                    className={cn(
+                      'rounded-lg border px-2 py-1 font-mono text-[11px] font-semibold transition-colors',
+                      sparElo === matchedChessComElo
+                        ? 'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-slate-950'
+                        : 'border-emerald-600/35 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                    )}
+                  >
+                    Chess.com {matchedChessComElo}
+                  </button>
+                )}
                 {SPAR_ELO_PRESETS.map((preset) => (
                   <button
                     key={preset.label}

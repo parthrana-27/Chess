@@ -21,6 +21,8 @@ import {
   signInWithGoogle,
   signOutUser,
 } from '../lib/firebase';
+import type { ChessComSyncSnapshot } from '../chess/chessCom';
+import { normalizeChessComUsername } from '../chess/chessCom';
 import type {
   BoardTheme,
   OpeningMasteryRecord,
@@ -328,6 +330,8 @@ interface ProgressContextValue {
   }) => RepertoireLine;
   deleteRepertoireLine: (lineId: string) => void;
   updateSettings: (patch: Partial<Pick<UserProgressState, 'boardTheme' | 'soundEnabled' | 'displayName'>>) => void;
+  syncChessComProfile: (username: string) => Promise<ChessComSyncSnapshot>;
+  disconnectChessCom: () => void;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
   syncNotice: string | null;
@@ -764,6 +768,27 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [user, persistProfileToFirestore]
   );
 
+  const syncChessComProfile = useCallback(async (rawUsername: string) => {
+    const clean = normalizeChessComUsername(rawUsername);
+    const res = await fetch(`/api/chesscom/player/${encodeURIComponent(clean)}`);
+    const data = (await res.json()) as ChessComSyncSnapshot & { error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to sync Chess.com profile.');
+    }
+    setProgress((prev) => ({
+      ...prev,
+      chessCom: data,
+    }));
+    return data;
+  }, []);
+
+  const disconnectChessCom = useCallback(() => {
+    setProgress((prev) => ({
+      ...prev,
+      chessCom: null,
+    }));
+  }, []);
+
   const signIn = useCallback(async () => {
     try {
       setSyncNotice(null);
@@ -790,6 +815,8 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         addRepertoireLine,
         deleteRepertoireLine,
         updateSettings,
+        syncChessComProfile,
+        disconnectChessCom,
         signIn,
         signOut,
         syncNotice,
