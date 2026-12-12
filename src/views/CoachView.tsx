@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
-import { Brain, Cpu, Loader2, RotateCcw, Send } from 'lucide-react';
+import { Brain, RotateCcw, Send, Square } from 'lucide-react';
 import { OPENINGS } from '../chess/openings';
-import { analyzePosition, formatMovesToPgn } from '../chess/evaluator';
-import { analyzeWithStockfish, terminateStockfishWorker } from '../chess/stockfish';
-import type { StockfishEvaluation } from '../chess/types';
+import { formatMovesToPgn } from '../chess/evaluator';
+import { useStockfishEvaluation } from '../chess/useStockfishEvaluation';
+import { CoachMessageContent } from '../components/CoachMessageContent';
+import { EngineAnalysisCard, type StockfishDepthOption } from '../components/EngineAnalysisCard';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
 import { useProgress } from '../context/ProgressContext';
-import { cn, formatEvalScore, playChessSound } from '../lib/utils';
+import { cn, playChessSound } from '../lib/utils';
 
 export interface CoachPositionContext {
   openingName: string;
@@ -27,6 +28,8 @@ interface ChatMessage {
   id: string;
   role: 'user' | 'coach';
   text: string;
+  streaming?: boolean;
+  engineMeta?: string;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -60,144 +63,41 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [emblemFailed, setEmblemFailed] = useState(false);
-  const [sfDepth, setSfDepth] = useState<10 | 14 | 18>(14);
-  const [sfEvaluation, setSfEvaluation] = useState<StockfishEvaluation | null>(null);
-  const [sfAnalyzing, setSfAnalyzing] = useState(false);
-  const latestFenRef = useRef<string>('');
+  const [sfDepth, setSfDepth] = useState<StockfishDepthOption>(14);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const activeOpening = useMemo(
     () => OPENINGS.find((o) => o.id === selectedOpeningId) ?? OPENINGS[0],
     [selectedOpeningId]
   );
 
-  const { fen, lastMove } = useMemo(() => {
+  const { fen, lastMove, legalMoves } = useMemo(() => {
     const c = new Chess();
     let last: { from: string; to: string } | null = null;
     for (const san of moves) {
       const m = c.move(san);
       if (m) last = { from: m.from, to: m.to };
     }
-    return { fen: c.fen(), lastMove: last };
+    return { fen: c.fen(), lastMove: last, legalMoves: new Set(c.moves()) };
   }, [moves]);
 
-  const fallbackEvaluation = useMemo<StockfishEvaluation>(() => {
-    const local = analyzePosition(fen, 2);
-    return {
-      ...local,
-      engine: 'Local Heuristic',
-      topLines: local.bestMoveSan
-        ? [
-            {
-              multipv: 1,
-              centipawns: local.centipawns,
-              mateIn: local.mateIn,
-              scoreLabel: formatEvalScore(local.centipawns, local.mateIn),
-              bestMoveSan: local.bestMoveSan,
-              bestMoveFrom: local.bestMoveFrom,
-              bestMoveTo: local.bestMoveTo,
-              pv: local.pv,
-              depth: local.depth,
-            },
-          ]
-        : [],
-    };
-  }, [fen]);
-
-  useEffect(() => {
-    latestFenRef.current = fen;
-    setSfEvaluation(null);
-    setSfAnalyzing(true);
-    const controller = new AbortController();
-
-    analyzeWithStockfish(fen, {
-      depth: sfDepth,
-      multiPv: 3,
-      signal: controller.signal,
-      onProgress: (partial) => {
-        if (!controller.signal.aborted && latestFenRef.current === fen) {
-          setSfEvaluation(partial);
-        }
-      },
-    })
-      .then((result) => {
-        if (!controller.signal.aborted && latestFenRef.current === fen) {
-          setSfEvaluation(result);
-          setSfAnalyzing(false);
-        }
-      })
-      .catch(async (err: unknown) => {
-        if (err instanceof Error && err.name === 'AbortError') return;
-        // Fallback to server-side Stockfish if browser Web Worker/WASM fails
-        try {
-          const res = await fetch('/api/stockfish', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fen, depth: Math.min(12, sfDepth), multiPv: 3 }),
-            signal: controller.signal,
-          });
-          if (res.ok) {
-            const serverEval = (await res.json()) as {
-              depth: number;
-              summary: string;
-              bestMoveSan: string;
-              bestMoveFrom: string;
-              bestMoveTo: string;
-              pv: string[];
-              topLines: Array<{
-                multipv: number;
-                scoreLabel: string;
-                bestMoveSan: string;
-                pv: string[];
-                depth: number;
-              }>;
-            };
-            if (!controller.signal.aborted && latestFenRef.current === fen) {
-              setSfEvaluation({
-                engine: 'Stockfish 19',
-                centipawns: fallbackEvaluation.centipawns,
-                mateIn: fallbackEvaluation.mateIn,
-                bestMoveSan: serverEval.bestMoveSan,
-                bestMoveFrom: serverEval.bestMoveFrom,
-                bestMoveTo: serverEval.bestMoveTo,
-                pv: serverEval.pv,
-                depth: serverEval.depth,
-                summary: serverEval.summary,
-                topLines: serverEval.topLines.map((line) => ({
-                  multipv: line.multipv,
-                  centipawns: 0,
-                  mateIn: null,
-                  scoreLabel: line.scoreLabel,
-                  bestMoveSan: line.bestMoveSan,
-                  bestMoveFrom: '',
-                  bestMoveTo: '',
-                  pv: line.pv,
-                  depth: line.depth,
-                })),
-              });
-              setSfAnalyzing(false);
-              return;
-            }
-          }
-        } catch {
-          // Ignore server fallback errors and use local heuristic
-        }
-        if (!controller.signal.aborted && latestFenRef.current === fen) {
-          setSfAnalyzing(false);
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [fen, sfDepth, fallbackEvaluation]);
-
   useEffect(() => {
     return () => {
-      terminateStockfishWorker();
+      streamAbortRef.current?.abort();
     };
   }, []);
 
-  const evaluation = sfEvaluation ?? fallbackEvaluation;
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages]);
+
+  const { evaluation: stockfishEval, analyzing: sfAnalyzing } = useStockfishEvaluation(fen, {
+    enabled: true,
+    depth: sfDepth,
+    multiPv: 3,
+  });
+  const evaluation = stockfishEval!;
 
   const handlePlaySanMove = (san: string) => {
     const c = new Chess(fen);
@@ -229,26 +129,45 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
     return true;
   };
 
+  const stopStreaming = () => {
+    streamAbortRef.current?.abort();
+  };
+
   const sendQuestion = async (questionText: string) => {
     const trimmed = questionText.trim();
     if (!trimmed || loading) return;
 
+    const now = Date.now();
     const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
+      id: `u_${now}`,
       role: 'user',
       text: trimmed,
     };
+    const coachId = `c_${now + 1}`;
+    const placeholderCoachMsg: ChatMessage = {
+      id: coachId,
+      role: 'coach',
+      text: '',
+      streaming: true,
+      engineMeta: `${evaluation.engine} · d${evaluation.depth}`,
+    };
 
-    setMessages((prev) => [...prev, userMsg]);
+    const historyPayload = messages.slice(-6).map((m) => ({ role: m.role, text: m.text }));
+    setMessages((prev) => [...prev, userMsg, placeholderCoachMsg]);
     setInput('');
     setError(null);
     setLoading(true);
+
+    const controller = new AbortController();
+    streamAbortRef.current = controller;
 
     try {
       const res = await fetch('/api/coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
+          stream: true,
           question: trimmed,
           fen,
           openingName: customOpeningTitle ?? activeOpening.name,
@@ -262,26 +181,105 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
           topLines: evaluation.topLines.map(
             (line) => `#${line.multipv} [${line.scoreLabel}] ${line.pv.join(' ')}`
           ),
-          history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+          history: historyPayload,
         }),
       });
 
-      const data = (await res.json()) as { answer?: string; error?: string };
-      if (!res.ok || !data.answer) {
-        throw new Error(data.error || 'The AI Coach could not respond right now.');
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errData.error || 'The AI Coach could not respond right now.');
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `c_${Date.now()}`,
-          role: 'coach',
-          text: data.answer!,
-        },
-      ]);
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('text/event-stream') || !res.body) {
+        const data = (await res.json()) as { answer?: string; error?: string };
+        if (!data.answer) {
+          throw new Error(data.error || 'The AI Coach could not respond right now.');
+        }
+        setMessages((prev) =>
+          prev.map((m) => (m.id === coachId ? { ...m, text: data.answer!, streaming: false } : m))
+        );
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      const applyEvent = (rawFrame: string) => {
+        for (const line of rawFrame.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          const jsonStr = line.slice(6).trim();
+          if (!jsonStr) continue;
+          const evt = JSON.parse(jsonStr) as {
+            type: 'meta' | 'delta' | 'done' | 'error';
+            text?: string;
+            error?: string;
+            engineName?: string;
+            engineDepth?: number;
+          };
+
+          if (evt.type === 'meta') {
+            const label = evt.engineName
+              ? `${evt.engineName}${evt.engineDepth ? ` · d${evt.engineDepth}` : ''}`
+              : undefined;
+            if (label) {
+              setMessages((prev) =>
+                prev.map((m) => (m.id === coachId ? { ...m, engineMeta: label } : m))
+              );
+            }
+          } else if (evt.type === 'delta' && evt.text) {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === coachId ? { ...m, text: m.text + evt.text } : m))
+            );
+          } else if (evt.type === 'error') {
+            throw new Error(evt.error || 'Unable to reach AI Coach.');
+          } else if (evt.type === 'done') {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === coachId ? { ...m, streaming: false } : m))
+            );
+          }
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() ?? '';
+        for (const frame of frames) {
+          applyEvent(frame);
+        }
+      }
+
+      if (buffer.trim()) {
+        applyEvent(buffer);
+      }
+
+      setMessages((prev) =>
+        prev.map((m) => (m.id === coachId ? { ...m, streaming: false } : m))
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach AI Coach.');
+      if (err instanceof Error && err.name === 'AbortError') {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === coachId
+              ? { ...m, streaming: false, text: m.text || 'Response stopped.' }
+              : m
+          )
+        );
+      } else {
+        setMessages((prev) => prev.filter((m) => m.id !== coachId || m.text.length > 0));
+        setMessages((prev) =>
+          prev.map((m) => (m.id === coachId ? { ...m, streaming: false } : m))
+        );
+        setError(err instanceof Error ? err.message : 'Unable to reach AI Coach.');
+      }
     } finally {
+      if (streamAbortRef.current === controller) {
+        streamAbortRef.current = null;
+      }
       setLoading(false);
     }
   };
@@ -356,80 +354,15 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
             onMove={handleBoardMove}
           />
 
-          <div className="mt-4 space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-950 dark:text-white">
-                <Cpu className="h-3.5 w-3.5 text-emerald-800 dark:text-emerald-400" />
-                {evaluation.engine}
-                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
-                  {sfAnalyzing && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
-                  d{evaluation.depth}
-                  {sfAnalyzing ? `/${sfDepth}` : ''}
-                </span>
-              </span>
-              <div className="flex items-center gap-2">
-                <div className="inline-flex rounded-lg border border-stone-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
-                  {([10, 14, 18] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setSfDepth(d)}
-                      aria-label={`Set Stockfish depth ${d}`}
-                      className={cn(
-                        'rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors',
-                        sfDepth === d
-                          ? 'bg-stone-950 text-white dark:bg-white dark:text-stone-950'
-                          : 'text-stone-500 hover:text-stone-900 dark:text-slate-400 dark:hover:text-white'
-                      )}
-                    >
-                      d{d}
-                    </button>
-                  ))}
-                </div>
-                <span className="font-mono font-bold tabular-nums text-emerald-800 dark:text-emerald-400">
-                  {evaluation.summary}
-                </span>
-              </div>
-            </div>
-
-            <p className="font-mono text-[11px] text-stone-600 dark:text-slate-300">
-              Best Move:{' '}
-              <strong className="text-amber-800 dark:text-amber-300">
-                {evaluation.bestMoveSan || '—'}
-              </strong>
-              {evaluation.pv.length > 0 && ` · PV: ${evaluation.pv.join(' ')}`}
-            </p>
-
-            {evaluation.topLines.length > 0 && (
-              <div className="space-y-1 border-t border-stone-200/80 pt-2 dark:border-slate-800/80">
-                {evaluation.topLines.map((line) => (
-                  <div
-                    key={line.multipv}
-                    className="flex items-center gap-2 font-mono text-[11px] text-stone-600 dark:text-slate-300"
-                  >
-                    <span className="w-4 shrink-0 text-stone-400 dark:text-slate-500">
-                      #{line.multipv}
-                    </span>
-                    <span className="w-12 shrink-0 rounded bg-stone-200/70 px-1 py-0.5 text-center text-[10px] font-semibold text-stone-800 dark:bg-slate-800 dark:text-slate-200">
-                      {line.scoreLabel}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handlePlaySanMove(line.bestMoveSan)}
-                      title={`Play ${line.bestMoveSan}`}
-                      className="truncate text-left hover:text-emerald-700 hover:underline dark:hover:text-emerald-300"
-                    >
-                      {line.pv.join(' ')}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <p className="truncate font-mono text-[11px] text-stone-500 dark:text-slate-400">
-              Moves: {moves.length > 0 ? formatMovesToPgn(moves) : 'Starting position'}
-            </p>
-          </div>
+          <EngineAnalysisCard
+            className="mt-4"
+            evaluation={evaluation}
+            analyzing={sfAnalyzing}
+            targetDepth={sfDepth}
+            onSelectDepth={setSfDepth}
+            onPlayMove={handlePlaySanMove}
+            footerText={`Moves: ${moves.length > 0 ? formatMovesToPgn(moves) : 'Starting position'}`}
+          />
         </div>
 
         {/* Right: Coaching Chat Interface */}
@@ -453,32 +386,43 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
               <div
                 key={msg.id}
                 className={cn(
-                  'max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap',
+                  'rounded-2xl px-4 py-3 text-sm leading-relaxed',
                   msg.role === 'user'
-                    ? 'ml-auto bg-stone-950 font-medium text-white dark:bg-white dark:text-stone-950'
-                    : 'border border-stone-200 bg-white text-stone-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-200'
+                    ? 'ml-auto max-w-[85%] bg-stone-950 font-medium text-white whitespace-pre-wrap dark:bg-white dark:text-stone-950'
+                    : 'max-w-[95%] border border-stone-200 bg-white text-stone-800 dark:border-slate-800 dark:bg-slate-900/85 dark:text-slate-200'
                 )}
               >
                 {msg.role === 'coach' && (
-                  <div className="mb-1 flex items-center gap-1.5 font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-400">
-                    <Brain className="h-3 w-3" />
-                    OpeningIQ Grandmaster Coach
+                  <div className="mb-2 flex items-center justify-between gap-2 border-b border-stone-200/70 pb-1.5 font-mono text-[11px] font-semibold text-emerald-800 dark:border-slate-800 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Brain className="h-3 w-3" />
+                      OpeningIQ Grandmaster Coach
+                    </span>
+                    {msg.engineMeta && (
+                      <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 dark:text-emerald-300">
+                        {msg.engineMeta}
+                      </span>
+                    )}
                   </div>
                 )}
-                {msg.text}
+                {msg.role === 'coach' ? (
+                  <CoachMessageContent
+                    text={msg.text}
+                    streaming={msg.streaming}
+                    legalMoves={legalMoves}
+                    onPlayMove={handlePlaySanMove}
+                  />
+                ) : (
+                  msg.text
+                )}
               </div>
             ))}
-            {loading && (
-              <div className="inline-flex items-center gap-2 rounded-xl border border-slate-200/80 bg-white px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-500" />
-                Evaluating position and preparing coaching notes...
-              </div>
-            )}
             {error && (
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
                 {error}
               </div>
             )}
+            <div ref={chatEndRef} />
           </div>
 
           <form
@@ -496,14 +440,25 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
               placeholder="Ask about pawn structure, piece development, or plans..."
               className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-stone-800 disabled:opacity-45 dark:bg-white dark:text-stone-950 dark:hover:bg-stone-200 whitespace-nowrap"
-            >
-              <Send className="h-3.5 w-3.5" />
-              Ask Coach
-            </button>
+            {loading ? (
+              <button
+                type="button"
+                onClick={stopStreaming}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-500/20 dark:text-rose-300 whitespace-nowrap"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-stone-800 disabled:opacity-45 dark:bg-white dark:text-stone-950 dark:hover:bg-stone-200 whitespace-nowrap"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Ask Coach
+              </button>
+            )}
           </form>
         </div>
       </div>

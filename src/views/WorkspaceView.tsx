@@ -22,12 +22,13 @@ import {
 } from 'lucide-react';
 import { OPENINGS } from '../chess/openings';
 import {
-  analyzePosition,
   findPathToNode,
   formatMovesToPgn,
   getMainLineNodes,
 } from '../chess/evaluator';
-import type { BoardArrow, EngineEvaluation, MoveNode, OpeningData, SideColor } from '../chess/types';
+import { useStockfishEvaluation } from '../chess/useStockfishEvaluation';
+import type { BoardArrow, MoveNode, OpeningData, SideColor } from '../chess/types';
+import { EngineAnalysisCard, type StockfishDepthOption } from '../components/EngineAnalysisCard';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
 import { Chess3DScene } from '../components/Chess3DScene';
 import { useProgress } from '../context/ProgressContext';
@@ -78,6 +79,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const [autoplay, setAutoplay] = useState(false);
   const [showArrows, setShowArrows] = useState(true);
   const [engineEnabled, setEngineEnabled] = useState(true);
+  const [sfDepth, setSfDepth] = useState<StockfishDepthOption>(14);
   const [savedNotice, setSavedNotice] = useState(false);
 
   // Sync when opening changes
@@ -152,11 +154,12 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const activeNode: MoveNode | null =
     !freeMoves && plyIndex > 0 ? activePath[plyIndex - 1] ?? null : null;
 
-  // Live local chess engine evaluation
-  const evaluation: EngineEvaluation | null = useMemo(() => {
-    if (!engineEnabled) return null;
-    return analyzePosition(fen, 2);
-  }, [fen, engineEnabled]);
+  // Live Stockfish 19 chess engine evaluation (with instant heuristic baseline)
+  const { evaluation, analyzing: sfAnalyzing } = useStockfishEvaluation(fen, {
+    enabled: engineEnabled,
+    depth: sfDepth,
+    multiPv: 3,
+  });
 
   const boardArrows: BoardArrow[] = useMemo(() => {
     if (!showArrows) return [];
@@ -206,6 +209,17 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
     setFreeMoves([...currentMoves, played.san]);
     return true;
+  };
+
+  const handlePlaySanMove = (san: string) => {
+    const c = new Chess(fen);
+    try {
+      const m = c.move(san);
+      if (!m) return;
+      handleBoardMove({ from: m.from, to: m.to, promotion: m.promotion });
+    } catch {
+      // Ignore illegal candidate click
+    }
   };
 
   const handleJumpToTreeNode = (nodeId: string) => {
@@ -667,30 +681,15 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
         {/* RIGHT PANEL: Move Tree, Engine Readout & Common Mistakes */}
         <aside className="glass-panel space-y-5 rounded-2xl p-5 xl:col-span-4">
-          {/* Engine Readout */}
+          {/* Stockfish 19 MultiPV Engine Readout */}
           {engineEnabled && evaluation && (
-            <div className="rounded-xl border border-slate-200/80 bg-slate-50/90 p-3.5 dark:border-slate-800 dark:bg-slate-950/65">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-slate-900 dark:text-white">
-                  <Cpu className="h-3.5 w-3.5 text-cyan-500" />
-                  Engine Analysis (Depth {evaluation.depth})
-                </span>
-                <span className="font-mono text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {evaluation.summary}
-                </span>
-              </div>
-              {evaluation.bestMoveSan && (
-                <div className="mt-2 font-mono text-xs text-slate-600 dark:text-slate-300">
-                  <span className="text-slate-400">Best:</span>{' '}
-                  <strong className="text-cyan-600 dark:text-cyan-400">{evaluation.bestMoveSan}</strong>
-                  {evaluation.pv.length > 1 && (
-                    <span className="ml-2 text-slate-500 dark:text-slate-400">
-                      Line: {evaluation.pv.join(' ')}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+            <EngineAnalysisCard
+              evaluation={evaluation}
+              analyzing={sfAnalyzing}
+              targetDepth={sfDepth}
+              onSelectDepth={setSfDepth}
+              onPlayMove={handlePlaySanMove}
+            />
           )}
 
           {/* Branching Move Tree */}

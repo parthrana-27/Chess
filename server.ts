@@ -47,14 +47,20 @@ app.get('/api/health', (_req, res) => {
 
 interface ServerStockfishLine {
   multipv: number;
+  centipawns: number;
+  mateIn: number | null;
   scoreLabel: string;
   bestMoveSan: string;
+  bestMoveFrom: string;
+  bestMoveTo: string;
   pv: string[];
   depth: number;
 }
 
 interface ServerStockfishEval {
   engine: string;
+  centipawns: number;
+  mateIn: number | null;
   depth: number;
   summary: string;
   bestMoveSan: string;
@@ -189,6 +195,8 @@ function evaluateFenWithStockfish(
 ): Promise<ServerStockfishEval> {
   const chess = new Chess(fen);
   if (chess.isGameOver()) {
+    const mateIn = chess.isCheckmate() ? 0 : null;
+    const centipawns = chess.isCheckmate() ? (chess.turn() === 'w' ? -100000 : 100000) : 0;
     const summary = chess.isCheckmate()
       ? chess.turn() === 'w'
         ? 'Black wins by checkmate'
@@ -196,6 +204,8 @@ function evaluateFenWithStockfish(
       : 'Draw';
     return Promise.resolve({
       engine: 'Stockfish 19',
+      centipawns,
+      mateIn,
       depth: 0,
       summary,
       bestMoveSan: '',
@@ -270,8 +280,12 @@ function evaluateFenWithStockfish(
                   }
                   topLines.push({
                     multipv: mpv,
+                    centipawns: info.cp,
+                    mateIn: info.mateIn,
                     scoreLabel: formatServerEvalLabel(info.cp, info.mateIn),
                     bestMoveSan: conv.pvSan[0],
+                    bestMoveFrom: conv.firstFrom,
+                    bestMoveTo: conv.firstTo,
                     pv: conv.pvSan,
                     depth: info.depth,
                   });
@@ -285,6 +299,8 @@ function evaluateFenWithStockfish(
 
                 resolve({
                   engine: 'Stockfish 19',
+                  centipawns: primaryEntry?.cp ?? 0,
+                  mateIn: primaryEntry?.mateIn ?? null,
                   depth: primaryLine?.depth ?? clampedDepth,
                   summary,
                   bestMoveSan: primaryLine?.bestMoveSan ?? '',
@@ -394,15 +410,25 @@ app.post('/api/coach', async (req, res) => {
       }
     }
 
+    const wantStream = body.stream === true;
     const ai = getGeminiClient();
 
     const systemInstruction = `You are a titled Grandmaster chess opening coach for OpeningIQ.
 Your coaching must be strictly grounded in the verified board position, opening metadata, and Stockfish 19 chess engine evaluation provided in the prompt.
 Rules:
 1. Never hallucinate illegal moves or claim a different evaluation than the Stockfish engine evaluation provided.
-2. Explain chess concepts clearly and concretely: pawn structure, piece development, central control, king safety, typical middlegame plans, common beginner mistakes, and comparisons with candidate moves from the engine lines.
-3. Reference specific squares and moves from the provided PGN history, FEN, and Stockfish principal variation / top candidate lines.
-4. Keep responses concise, structured, and high-signal (around 140–240 words) using short paragraphs or crisp bullet points with clear headings when helpful.`;
+2. Reference specific squares and moves from the provided move history, FEN, and Stockfish principal variation / top candidate lines.
+3. Always organize your answer using these exact markdown section headings in order (keep total length concise, ~150–230 words):
+## Verdict
+1–2 direct sentences answering the student's question with the Stockfish evaluation score.
+## Key Ideas
+2–3 crisp bullet points (- ) explaining pawn structure, piece activity, central control, or king safety.
+## Candidate Moves
+2–3 crisp bullet points (- ) comparing the top Stockfish candidate moves/lines and their trade-offs.
+## Mistake to Avoid
+1 concrete bullet or sentence highlighting a common mistake or trap to watch out for.
+## Next Plan
+1 concise takeaway sentence summarizing what to aim for next.`;
 
     const conversationContext = history
       .map((h: { role: 'user' | 'coach'; text: string }) => `${h.role === 'user' ? 'Student' : 'Coach'}: ${h.text.slice(0, 400)}`)
@@ -419,6 +445,70 @@ Rules:
 ${topLinesText ? `- Top Candidate Lines:\n${topLinesText}` : ''}
 ${conversationContext ? `\nRecent Coaching Dialogue:\n${conversationContext}\n` : ''}
 Student Question: ${question}`;
+
+    if (wantStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders();
+
+      let clientDisconnected = false;
+      req.on('close', () => {
+        clientDisconnected = true;
+      });
+
+      const sendEvent = (payload: Record<string, unknown>) => {
+        if (clientDisconnected || res.writableEnded) return;
+        res.write(`data: ${JSON.stringify(payload)}\n\n`);
+      };
+
+      sendEvent({
+        type: 'meta',
+        engineName: engineName || 'Stockfish 19',
+        engineDepth,
+        evalSummary,
+        bestMove,
+      });
+
+      try {
+        const stream = await ai.models.generateContentStream({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+
+        let streamedChars = 0;
+        for await (const chunk of stream) {
+          if (clientDisconnected) break;
+          const delta = chunk.text;
+          if (delta) {
+            streamedChars += delta.length;
+            sendEvent({ type: 'delta', text: delta });
+          }
+        }
+
+        if (!clientDisconnected && streamedChars === 0) {
+          sendEvent({
+            type: 'error',
+            error: 'The chess coach returned an empty response. Please try again.',
+          });
+        } else {
+          sendEvent({ type: 'done' });
+        }
+      } catch (streamErr: unknown) {
+        console.error('AI Coach stream error:', streamErr);
+        const streamMessage =
+          streamErr instanceof Error ? streamErr.message : 'Unable to stream AI Chess Coach response.';
+        sendEvent({ type: 'error', error: streamMessage });
+      } finally {
+        if (!res.writableEnded) res.end();
+      }
+      return;
+    }
 
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
