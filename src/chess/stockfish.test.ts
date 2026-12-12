@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildStockfishEvaluation,
   convertUciPvToSan,
+  formatEvaluationSummary,
   parseStockfishInfoLine,
   type ParsedUciInfo,
 } from './stockfish';
@@ -90,4 +91,11 @@ test('buildStockfishEvaluation aggregates sorted MultiPV candidate lines', () =>
   assert.equal(evalResult.topLines[0].multipv, 1);
   assert.equal(evalResult.topLines[1].multipv, 2);
   assert.equal(evalResult.topLines[1].bestMoveSan, 'e5');
+});
+
+test('formatEvaluationSummary handles delivered checkmate (mateIn === 0) for White and Black', () => {
+  assert.equal(formatEvaluationSummary(100000, 0), '+M0 (White wins by checkmate)');
+  assert.equal(formatEvaluationSummary(-100000, 0), '-M0 (Black wins by checkmate)');
+  assert.equal(formatEvaluationSummary(99999, 1), '+M1 (White has forced mate)');
+  assert.equal(formatEvaluationSummary(-99999, -1), '-M1 (Black has forced mate)');
 });

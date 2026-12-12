@@ -9,6 +9,7 @@ import {
   parsePgnMoves,
   updateSpacedRepetition,
 } from './evaluator';
+import { formatEvalScore } from '../lib/utils';
 
 test('chess.js rules handle castling, en passant, promotion, checkmate, and stalemate', () => {
   // Castling
@@ -76,4 +77,18 @@ test('SM-2 spaced repetition and XP leveling compute valid progression', () => {
   const lvl = calculateLevelFromXp(450);
   assert.ok(lvl.level >= 2);
   assert.ok(lvl.progressPercent >= 0 && lvl.progressPercent <= 100);
+});
+
+test('formatEvalScore signs delivered checkmate (mateIn === 0) from White perspective', () => {
+  const opera = new Chess();
+  opera.loadPgn(
+    '1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8#'
+  );
+  assert.equal(opera.isCheckmate(), true);
+
+  const evalRes = analyzePosition(opera.fen(), 2);
+  assert.equal(evalRes.mateIn, 0);
+  assert.equal(evalRes.centipawns, 100000);
+  assert.equal(formatEvalScore(evalRes.centipawns, evalRes.mateIn), '+M0');
+  assert.equal(formatEvalScore(-100000, 0), '-M0');
 });

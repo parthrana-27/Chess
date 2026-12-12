@@ -87,7 +87,8 @@ export function getTodayDateKey(): string {
 
 export function formatEvalScore(cp: number, mateIn: number | null): string {
   if (mateIn !== null) {
-    return `${mateIn > 0 ? '+' : '-'}M${Math.abs(mateIn)}`;
+    const whiteFavored = mateIn === 0 ? cp >= 0 : mateIn > 0;
+    return `${whiteFavored ? '+' : '-'}M${Math.abs(mateIn)}`;
   }
   const pawns = cp / 100;
   if (Math.abs(pawns) < 0.05) return '0.00';

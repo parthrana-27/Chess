@@ -37,7 +37,8 @@ export interface NodeStockfishEval {
 
 function formatEvalLabel(cp: number, mateIn: number | null): string {
   if (mateIn !== null) {
-    return `${mateIn > 0 ? '+' : '-'}M${Math.abs(mateIn)}`;
+    const whiteFavored = mateIn === 0 ? cp >= 0 : mateIn > 0;
+    return `${whiteFavored ? '+' : '-'}M${Math.abs(mateIn)}`;
   }
   const pawns = cp / 100;
   if (Math.abs(pawns) < 0.05) return '0.00';
@@ -48,9 +49,13 @@ function formatEvalSummary(cp: number, mateIn: number | null): string {
   const label = formatEvalLabel(cp, mateIn);
   const desc =
     mateIn !== null
-      ? mateIn > 0
-        ? 'White has forced mate'
-        : 'Black has forced mate'
+      ? mateIn === 0
+        ? cp >= 0
+          ? 'White wins by checkmate'
+          : 'Black wins by checkmate'
+        : mateIn > 0
+          ? 'White has forced mate'
+          : 'Black has forced mate'
       : cp > 120
         ? 'Clear advantage for White'
         : cp > 40

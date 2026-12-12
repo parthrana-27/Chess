@@ -180,7 +180,9 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   const evalWhitePercent = useMemo(() => {
     if (!evaluation) return 50;
     if (evaluation.mateIn !== null) {
-      return evaluation.mateIn > 0 ? 96 : 4;
+      const whiteFavored =
+        evaluation.mateIn === 0 ? evaluation.centipawns >= 0 : evaluation.mateIn > 0;
+      return whiteFavored ? 96 : 4;
     }
     const clamped = Math.max(-600, Math.min(600, evaluation.centipawns));
     return Math.round(50 + (clamped / 600) * 44);

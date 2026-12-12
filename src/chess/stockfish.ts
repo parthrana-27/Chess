@@ -40,9 +40,13 @@ export function formatEvaluationSummary(centipawns: number, mateIn: number | nul
   const evalLabel = formatEvalScore(centipawns, mateIn);
   const advantageText =
     mateIn !== null
-      ? mateIn > 0
-        ? 'White has forced mate'
-        : 'Black has forced mate'
+      ? mateIn === 0
+        ? centipawns >= 0
+          ? 'White wins by checkmate'
+          : 'Black wins by checkmate'
+        : mateIn > 0
+          ? 'White has forced mate'
+          : 'Black has forced mate'
       : centipawns > 120
         ? 'Clear advantage for White'
         : centipawns > 40
