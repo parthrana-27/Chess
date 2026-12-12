@@ -143,7 +143,7 @@ service cloud.firestore {
       && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId)
       && data.openingId is string && data.openingId.size() >= 1 && data.openingId.size() <= 64
       && data.openingName is string && data.openingName.size() >= 1 && data.openingName.size() <= 100
-      && data.mode is string && data.mode.size() <= 20 && data.mode in ['guided', 'memorize', 'guess', 'spaced', 'trap']
+      && data.mode is string && data.mode.size() <= 20 && data.mode in ['guided', 'memorize', 'guess', 'spaced', 'trap', 'spar']
       && data.color is string && data.color.size() <= 10 && data.color in ['white', 'black']
       && data.accuracy is number && data.accuracy >= 0 && data.accuracy <= 100
       && data.correctMoves is number && data.correctMoves >= 0 && data.correctMoves <= 500

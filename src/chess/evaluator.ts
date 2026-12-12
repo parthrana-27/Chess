@@ -433,7 +433,16 @@ export function calculateLevelFromXp(xp: number): {
 }
 
 export function calculateSessionXp(accuracy: number, totalMoves: number, mode: string): number {
-  const modeMultiplier = mode === 'memorize' ? 1.4 : mode === 'guess' ? 1.3 : mode === 'spaced' ? 1.35 : 1.0;
+  const modeMultiplier =
+    mode === 'memorize'
+      ? 1.4
+      : mode === 'guess'
+        ? 1.3
+        : mode === 'spaced'
+          ? 1.35
+          : mode === 'spar'
+            ? 1.25
+            : 1.0;
   const base = Math.max(10, totalMoves * 12);
   const accuracyBonus = accuracy === 100 ? 40 : accuracy >= 80 ? 20 : 0;
   return Math.round(base * (0.4 + (accuracy / 100) * 0.6) * modeMultiplier + accuracyBonus);

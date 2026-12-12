@@ -16,7 +16,7 @@ export type AppView =
   | 'statistics'
   | 'settings';
 
-export type TrainingMode = 'guided' | 'memorize' | 'guess' | 'spaced';
+export type TrainingMode = 'guided' | 'memorize' | 'guess' | 'spaced' | 'spar';
 
 export interface BoardArrow {
   from: string;

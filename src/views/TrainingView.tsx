@@ -5,16 +5,26 @@ import {
   Award,
   CheckCircle2,
   Clock,
+  Cpu,
   Flame,
   HelpCircle,
+  Loader2,
   Play,
   RotateCcw,
+  Swords,
   Target,
   Trophy,
+  Undo2,
   XCircle,
 } from 'lucide-react';
 import { OPENINGS } from '../chess/openings';
-import { ACHIEVEMENTS, formatMovesToPgn, getMainLineNodes } from '../chess/evaluator';
+import {
+  ACHIEVEMENTS,
+  analyzePosition,
+  formatMovesToPgn,
+  getMainLineNodes,
+} from '../chess/evaluator';
+import { analyzeWithStockfish, pickStockfishMove } from '../chess/stockfish';
 import type { BoardArrow, MoveNode, OpeningData, SideColor, TrainingMode } from '../chess/types';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
 import { useProgress } from '../context/ProgressContext';
@@ -44,7 +54,19 @@ const MODE_LABELS: Record<TrainingMode, { label: string; desc: string }> = {
     label: 'Spaced Repetition',
     desc: 'Prioritizes openings due for review and previously missed moves.',
   },
+  spar: {
+    label: 'Play vs. Stockfish',
+    desc: 'Spar live from any opening against Stockfish at adjustable ELO.',
+  },
 };
+
+const SPAR_ELO_PRESETS: Array<{ label: string; elo: number | null }> = [
+  { label: '1320', elo: 1320 },
+  { label: '1600', elo: 1600 },
+  { label: '1900', elo: 1900 },
+  { label: '2200', elo: 2200 },
+  { label: 'Max', elo: null },
+];
 
 export const TrainingView: React.FC<TrainingViewProps> = ({
   initialOpening,
@@ -110,6 +132,17 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
   } | null>(null);
 
   const opponentTimerRef = useRef<number | null>(null);
+  const sparAbortRef = useRef<AbortController | null>(null);
+  const preserveSparMovesRef = useRef<string[] | null>(null);
+
+  const [sparElo, setSparElo] = useState<number | null>(1600);
+  const [sparMoves, setSparMoves] = useState<string[]>([]);
+  const [sparThinking, setSparThinking] = useState(false);
+  const [sparEvalSummary, setSparEvalSummary] = useState<string>('0.00 (Balanced)');
+  const [sparPlayerMovesCount, setSparPlayerMovesCount] = useState(0);
+  const [sparHintMove, setSparHintMove] = useState<{ san: string; from: string; to: string } | null>(null);
+  const [sparLoadingHint, setSparLoadingHint] = useState(false);
+  const [sparStartPly, setSparStartPly] = useState(0);
 
   const isPlayerTurnForPly = useCallback(
     (plyNum: number, side: SideColor) => {
@@ -118,19 +151,132 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
     []
   );
 
+  const finishSparringSession = useCallback(
+    (bannerMessage: string, movesPlayedByPlayer: number, accuracyScore: number) => {
+      const total = Math.max(1, movesPlayedByPlayer);
+      const { xpEarned, newlyUnlocked } = recordTrainingSession({
+        openingId: selectedOpening.id,
+        openingName: `${customLineName ?? selectedOpening.name} (Spar ${sparElo ?? 'Max'})`,
+        mode: 'spar',
+        color: playerColor,
+        correctMoves: Math.round((accuracyScore / 100) * total),
+        totalMoves: total,
+      });
+      playChessSound('complete', progress.soundEnabled);
+      setCompletionSummary({ accuracy: accuracyScore, xpEarned, newlyUnlocked });
+      setFeedback({ status: 'complete', message: bannerMessage });
+    },
+    [recordTrainingSession, selectedOpening, customLineName, sparElo, playerColor, progress.soundEnabled]
+  );
+
+  const runEngineTurn = useCallback(
+    async (fenToPlay: string, movesSoFar: string[], playerMovesSoFar: number) => {
+      sparAbortRef.current?.abort();
+      const controller = new AbortController();
+      sparAbortRef.current = controller;
+      setSparThinking(true);
+      setFeedback({
+        status: 'idle',
+        message: `Stockfish (${sparElo ? `${sparElo} ELO` : 'Max Strength'}) is thinking...`,
+      });
+
+      let chosen: { san: string; evalSummary: string } | null = null;
+      try {
+        const picked = await pickStockfishMove(fenToPlay, {
+          elo: sparElo,
+          moveTimeMs: 450,
+          depth: sparElo === null ? 12 : 10,
+          signal: controller.signal,
+        });
+        if (picked) {
+          chosen = { san: picked.san, evalSummary: picked.evaluation.summary };
+        }
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+        try {
+          const res = await fetch('/api/stockfish', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fen: fenToPlay, depth: 8, multiPv: 1 }),
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { bestMoveSan?: string; summary?: string };
+            if (data.bestMoveSan) {
+              chosen = { san: data.bestMoveSan, evalSummary: data.summary ?? '0.00' };
+            }
+          }
+        } catch {
+          // Fall back to local heuristic below
+        }
+      }
+
+      if (controller.signal.aborted) return;
+
+      if (!chosen) {
+        const local = analyzePosition(fenToPlay, 2);
+        if (local.bestMoveSan) {
+          chosen = { san: local.bestMoveSan, evalSummary: local.summary };
+        }
+      }
+
+      if (controller.signal.aborted || !chosen) {
+        setSparThinking(false);
+        return;
+      }
+
+      const oppChess = new Chess(fenToPlay);
+      const played = oppChess.move(chosen.san);
+      setSparThinking(false);
+      if (!played) return;
+
+      playChessSound(
+        oppChess.inCheck() ? 'check' : played.captured ? 'capture' : 'move',
+        progress.soundEnabled
+      );
+
+      const nextMoves = [...movesSoFar, played.san];
+      setChessFen(oppChess.fen());
+      setLastMove({ from: played.from, to: played.to });
+      setSparMoves(nextMoves);
+      setSparEvalSummary(chosen.evalSummary);
+
+      if (oppChess.isGameOver()) {
+        if (oppChess.isCheckmate()) {
+          finishSparringSession(
+            `Checkmate — Stockfish won with ${played.san}. Review the line or try again!`,
+            playerMovesSoFar,
+            65
+          );
+        } else {
+          finishSparringSession(`Draw after ${played.san}! Solid sparring defense.`, playerMovesSoFar, 85);
+        }
+        return;
+      }
+
+      setFeedback({
+        status: 'idle',
+        message: `Stockfish played ${played.san}. Your turn!`,
+      });
+    },
+    [sparElo, progress.soundEnabled, finishSparringSession]
+  );
+
   const resetDrill = useCallback(
     (overrideColor?: SideColor, overrideLine?: MoveNode[]) => {
       if (opponentTimerRef.current) {
         window.clearTimeout(opponentTimerRef.current);
         opponentTimerRef.current = null;
       }
+      sparAbortRef.current?.abort();
+      setSparThinking(false);
+      setSparHintMove(null);
+
       const side = overrideColor ?? playerColor;
       const line = overrideLine ?? targetLine;
       const startChess = new Chess();
 
       setPly(0);
-      setChessFen(startChess.fen());
-      setLastMove(null);
       setHintLevel(0);
       setCorrectCount(0);
       setAttemptCount(0);
@@ -138,6 +284,49 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
       setBestMoveStreak(0);
       setWeakIndices([]);
       setCompletionSummary(null);
+
+      if (mode === 'spar') {
+        const seedMoves =
+          preserveSparMovesRef.current ??
+          (customLineMoves && customLineMoves.length > 0
+            ? customLineMoves
+            : selectedOpening.startingMoves.slice(0, 6));
+        preserveSparMovesRef.current = null;
+
+        const c = new Chess();
+        const applied: string[] = [];
+        let last: { from: string; to: string } | null = null;
+        for (const san of seedMoves) {
+          const m = c.move(san);
+          if (!m) break;
+          applied.push(m.san);
+          last = { from: m.from, to: m.to };
+        }
+
+        setChessFen(c.fen());
+        setLastMove(last);
+        setSparMoves(applied);
+        setSparStartPly(applied.length);
+        setSparPlayerMovesCount(0);
+        setSparEvalSummary('0.00 (Ready)');
+
+        const isMyTurn = c.turn() === (side === 'white' ? 'w' : 'b');
+        if (!c.isGameOver() && !isMyTurn) {
+          void runEngineTurn(c.fen(), applied, 0);
+        } else {
+          setFeedback({
+            status: 'idle',
+            message: `Sparring from ${customLineName ?? selectedOpening.name}. Play your move vs Stockfish (${sparElo ? `${sparElo} ELO` : 'Max'})!`,
+          });
+        }
+        return;
+      }
+
+      setChessFen(startChess.fen());
+      setLastMove(null);
+      setSparMoves([]);
+      setSparStartPly(0);
+      setSparPlayerMovesCount(0);
       setFeedback({
         status: 'idle',
         message:
@@ -164,18 +353,30 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
         }, 420);
       }
     },
-    [playerColor, targetLine, progress.soundEnabled]
+    [
+      playerColor,
+      targetLine,
+      mode,
+      customLineMoves,
+      selectedOpening,
+      customLineName,
+      sparElo,
+      progress.soundEnabled,
+      runEngineTurn,
+    ]
   );
 
   useEffect(() => {
     resetDrill();
     return () => {
       if (opponentTimerRef.current) window.clearTimeout(opponentTimerRef.current);
+      sparAbortRef.current?.abort();
     };
   }, [selectedOpeningId, playerColor, mode, customLineMoves]);
 
   // Expected move details for hints / guided arrows
   const expectedMoveMeta = useMemo(() => {
+    if (mode === 'spar') return sparHintMove;
     if (ply >= targetLine.length) return null;
     if (!isPlayerTurnForPly(ply, playerColor)) return null;
     try {
@@ -187,22 +388,80 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
     } catch {
       return null;
     }
-  }, [ply, targetLine, playerColor, chessFen, isPlayerTurnForPly]);
+  }, [mode, sparHintMove, ply, targetLine, playerColor, chessFen, isPlayerTurnForPly]);
 
   const hintArrows: BoardArrow[] = useMemo(() => {
+    if (mode === 'spar') {
+      return sparHintMove
+        ? [{ from: sparHintMove.from, to: sparHintMove.to, color: 'cyan' }]
+        : [];
+    }
     if (!expectedMoveMeta) return [];
     if (mode === 'guided' || hintLevel >= 2) {
       return [{ from: expectedMoveMeta.from, to: expectedMoveMeta.to, color: 'emerald' }];
     }
     return [];
-  }, [expectedMoveMeta, mode, hintLevel]);
+  }, [expectedMoveMeta, mode, hintLevel, sparHintMove]);
 
   const hintSquares: string[] = useMemo(() => {
+    if (mode === 'spar') return sparHintMove ? [sparHintMove.from] : [];
     if (!expectedMoveMeta) return [];
     if (hintLevel === 1) return [expectedMoveMeta.from];
     if (mode === 'guided') return [expectedMoveMeta.from];
     return [];
-  }, [expectedMoveMeta, hintLevel, mode]);
+  }, [expectedMoveMeta, hintLevel, mode, sparHintMove]);
+
+  const handleRequestSparHint = async () => {
+    if (mode !== 'spar' || sparThinking || sparLoadingHint || completionSummary) return;
+    setSparLoadingHint(true);
+    try {
+      const res = await analyzeWithStockfish(chessFen, { depth: 10, multiPv: 1 });
+      if (res.bestMoveSan && res.bestMoveFrom && res.bestMoveTo) {
+        setSparHintMove({ san: res.bestMoveSan, from: res.bestMoveFrom, to: res.bestMoveTo });
+        setSparEvalSummary(res.summary);
+        setHintLevel(2);
+        return;
+      }
+    } catch {
+      // Fall back to local heuristic below
+    } finally {
+      setSparLoadingHint(false);
+    }
+    const local = analyzePosition(chessFen, 2);
+    if (local.bestMoveSan && local.bestMoveFrom && local.bestMoveTo) {
+      setSparHintMove({ san: local.bestMoveSan, from: local.bestMoveFrom, to: local.bestMoveTo });
+      setHintLevel(2);
+    }
+  };
+
+  const handleUndoSparMove = () => {
+    if (mode !== 'spar' || completionSummary || sparMoves.length <= sparStartPly) return;
+    sparAbortRef.current?.abort();
+    setSparThinking(false);
+    setSparHintMove(null);
+
+    const targetSide = playerColor === 'white' ? 'w' : 'b';
+    const nextMoves = [...sparMoves];
+    // Pop engine response + player move back to the player's turn
+    while (nextMoves.length > sparStartPly) {
+      nextMoves.pop();
+      const checkChess = new Chess();
+      for (const s of nextMoves) checkChess.move(s);
+      if (checkChess.turn() === targetSide) break;
+    }
+
+    const rebuilt = new Chess();
+    let last: { from: string; to: string } | null = null;
+    for (const s of nextMoves) {
+      const m = rebuilt.move(s);
+      if (m) last = { from: m.from, to: m.to };
+    }
+    setChessFen(rebuilt.fen());
+    setLastMove(last);
+    setSparMoves(nextMoves);
+    setSparPlayerMovesCount((prev) => Math.max(0, prev - 1));
+    setFeedback({ status: 'idle', message: 'Move undone. Play another continuation!' });
+  };
 
   const finishDrill = useCallback(
     (finalCorrect: number, finalAttempts: number, finalWeak: number[]) => {
@@ -235,7 +494,52 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
     to: string;
     promotion?: string;
   }) => {
-    if (completionSummary || ply >= targetLine.length) return false;
+    if (completionSummary) return false;
+
+    if (mode === 'spar') {
+      if (sparThinking) return false;
+      const c = new Chess(chessFen);
+      const expectedTurn = playerColor === 'white' ? 'w' : 'b';
+      if (c.turn() !== expectedTurn) return false;
+
+      const played = c.move({ from, to, promotion: promotion ?? 'q' });
+      if (!played) return false;
+
+      playChessSound(
+        c.inCheck() ? 'check' : played.captured ? 'capture' : 'move',
+        progress.soundEnabled
+      );
+
+      const nextMoves = [...sparMoves, played.san];
+      const nextPlayerMoves = sparPlayerMovesCount + 1;
+      setChessFen(c.fen());
+      setLastMove({ from: played.from, to: played.to });
+      setSparMoves(nextMoves);
+      setSparPlayerMovesCount(nextPlayerMoves);
+      setSparHintMove(null);
+      setHintLevel(0);
+      setCorrectCount((cnt) => cnt + 1);
+      setAttemptCount((cnt) => cnt + 1);
+      setMoveStreak((s) => {
+        const next = s + 1;
+        setBestMoveStreak((b) => Math.max(b, next));
+        return next;
+      });
+
+      if (c.isGameOver()) {
+        if (c.isCheckmate()) {
+          finishSparringSession(`Checkmate! You defeated Stockfish with ${played.san}!`, nextPlayerMoves, 100);
+        } else {
+          finishSparringSession(`Draw achieved after ${played.san}. Well played!`, nextPlayerMoves, 88);
+        }
+        return true;
+      }
+
+      void runEngineTurn(c.fen(), nextMoves, nextPlayerMoves);
+      return true;
+    }
+
+    if (ply >= targetLine.length) return false;
     if (!isPlayerTurnForPly(ply, playerColor)) return false;
 
     const c = new Chess(chessFen);
@@ -345,7 +649,7 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
       </div>
 
       {/* Mode Tabs */}
-      <div className="mb-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
         {(Object.keys(MODE_LABELS) as TrainingMode[]).map((m) => (
           <button
             key={m}
@@ -422,16 +726,59 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setHintLevel((h) => (h < 2 ? ((h + 1) as 1 | 2) : 2))}
-                disabled={Boolean(completionSummary) || !expectedMoveMeta}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-500/20 disabled:opacity-40 dark:text-amber-300 whitespace-nowrap"
-              >
-                <HelpCircle className="h-3.5 w-3.5" />
-                {hintLevel === 0 ? 'Hint' : hintLevel === 1 ? 'Show Arrow' : 'Hint Active'}
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {mode === 'spar' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleRequestSparHint()}
+                    disabled={Boolean(completionSummary) || sparThinking || sparLoadingHint}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-500/20 disabled:opacity-40 dark:text-amber-300 whitespace-nowrap"
+                  >
+                    {sparLoadingHint ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <HelpCircle className="h-3.5 w-3.5" />
+                    )}
+                    Best Move
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleUndoSparMove}
+                    disabled={Boolean(completionSummary) || sparMoves.length <= sparStartPly}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-emerald-400 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 whitespace-nowrap"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" />
+                    Undo
+                  </button>
+                  {sparPlayerMovesCount >= 2 && !completionSummary && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        finishSparringSession(
+                          'Sparring session completed and saved to your log.',
+                          sparPlayerMovesCount,
+                          90
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300 whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Finish
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setHintLevel((h) => (h < 2 ? ((h + 1) as 1 | 2) : 2))}
+                  disabled={Boolean(completionSummary) || !expectedMoveMeta}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-500/20 disabled:opacity-40 dark:text-amber-300 whitespace-nowrap"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
+                  {hintLevel === 0 ? 'Hint' : hintLevel === 1 ? 'Show Arrow' : 'Hint Active'}
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="Restart training drill"
@@ -443,6 +790,36 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
               </button>
             </div>
           </div>
+
+          {mode === 'spar' && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-900 dark:text-white">
+                {sparThinking ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Cpu className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                )}
+                Stockfish Strength
+              </span>
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Select Stockfish ELO">
+                {SPAR_ELO_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setSparElo(preset.elo)}
+                    className={cn(
+                      'rounded-lg px-2 py-1 font-mono text-[11px] font-semibold transition-colors',
+                      sparElo === preset.elo
+                        ? 'bg-stone-950 text-white dark:bg-white dark:text-stone-950'
+                        : 'text-stone-600 hover:bg-stone-200/70 dark:text-slate-400 dark:hover:bg-slate-800'
+                    )}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="mx-auto max-w-[430px]">
             <InteractiveChessboard
@@ -560,8 +937,21 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-stone-800 dark:bg-white dark:text-stone-950"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Drill Again
+                  {mode === 'spar' ? 'Spar Again' : 'Drill Again'}
                 </button>
+                {mode !== 'spar' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      preserveSparMovesRef.current = targetLine.slice(0, ply).map((n) => n.san);
+                      setMode('spar');
+                    }}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-700/40 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200 whitespace-nowrap"
+                  >
+                    <Swords className="h-3.5 w-3.5" />
+                    Play Out vs. Stockfish
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -584,21 +974,32 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
           <div className="glass-panel rounded-2xl p-5">
             <div className="flex items-center justify-between">
               <h2 className="font-display text-sm font-semibold text-stone-950 dark:text-white">
-                Session Progress
+                {mode === 'spar' ? 'Sparring Status' : 'Session Progress'}
               </h2>
               <span className="font-mono text-xs tabular-nums text-emerald-800 dark:text-emerald-400">
-                {completedPlayerMoves} / {totalPlayerMoves} moves
+                {mode === 'spar'
+                  ? `${sparPlayerMovesCount} moves played`
+                  : `${completedPlayerMoves} / ${totalPlayerMoves} moves`}
               </span>
             </div>
 
-            <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-stone-200 dark:bg-slate-800">
-              <div
-                className="h-full rounded-full bg-emerald-800 transition-all duration-300 dark:bg-emerald-500"
-                style={{
-                  width: `${totalPlayerMoves > 0 ? Math.round((completedPlayerMoves / totalPlayerMoves) * 100) : 0}%`,
-                }}
-              />
-            </div>
+            {mode === 'spar' ? (
+              <div className="mt-3 flex items-center justify-between rounded-xl border border-stone-200/80 bg-stone-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+                <span className="text-stone-500 dark:text-slate-400">Stockfish Eval</span>
+                <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                  {sparEvalSummary}
+                </span>
+              </div>
+            ) : (
+              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-stone-200 dark:bg-slate-800">
+                <div
+                  className="h-full rounded-full bg-emerald-800 transition-all duration-300 dark:bg-emerald-500"
+                  style={{
+                    width: `${totalPlayerMoves > 0 ? Math.round((completedPlayerMoves / totalPlayerMoves) * 100) : 0}%`,
+                  }}
+                />
+              </div>
+            )}
 
             <div className="mt-5 grid grid-cols-3 gap-4 border-t border-stone-200/80 pt-4 dark:border-slate-800/80">
               <div>
@@ -633,9 +1034,13 @@ export const TrainingView: React.FC<TrainingViewProps> = ({
               </span>
             </div>
             <p className="min-h-[3.5rem] rounded-xl bg-stone-100 p-3 font-mono text-xs leading-relaxed text-stone-700 dark:bg-slate-950/70 dark:text-slate-300">
-              {ply > 0
-                ? formatMovesToPgn(targetLine.slice(0, ply).map((n) => n.san))
-                : 'No moves played yet. Drag or click a piece on the board to begin.'}
+              {mode === 'spar'
+                ? sparMoves.length > 0
+                  ? formatMovesToPgn(sparMoves)
+                  : 'Play a move on the board to start sparring against Stockfish.'
+                : ply > 0
+                  ? formatMovesToPgn(targetLine.slice(0, ply).map((n) => n.san))
+                  : 'No moves played yet. Drag or click a piece on the board to begin.'}
             </p>
           </div>
 

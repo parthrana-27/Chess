@@ -19,8 +19,18 @@ export interface ParsedUciInfo {
 export interface StockfishAnalyzeOptions {
   depth?: number;
   multiPv?: number;
+  elo?: number | null;
+  moveTimeMs?: number;
   signal?: AbortSignal;
   onProgress?: (evaluation: StockfishEvaluation) => void;
+}
+
+export interface StockfishPickedMove {
+  san: string;
+  from: string;
+  to: string;
+  promotion?: string;
+  evaluation: StockfishEvaluation;
 }
 
 /**
@@ -219,9 +229,11 @@ interface PendingSearch {
   fen: string;
   depth: number;
   multiPv: number;
+  elo: number | null;
+  moveTimeMs?: number;
   signal?: AbortSignal;
   onProgress?: (evaluation: StockfishEvaluation) => void;
-  resolve: (evaluation: StockfishEvaluation) => void;
+  resolve: (result: { evaluation: StockfishEvaluation; bestMoveUci?: string }) => void;
   reject: (err: Error) => void;
 }
 
@@ -229,6 +241,8 @@ class StockfishWorkerClient {
   private worker: Worker | null = null;
   private readyPromise: Promise<void> | null = null;
   private currentMultiPv = 1;
+  private currentLimitStrength = false;
+  private currentElo = 1320;
   private isSearching = false;
   private waitingForReady = false;
   private queued: PendingSearch | null = null;
@@ -345,7 +359,7 @@ class StockfishWorkerClient {
           finished.search.depth,
           bestMoveUci
         );
-        finished.search.resolve(evaluation);
+        finished.search.resolve({ evaluation, bestMoveUci });
       }
 
       if (this.queued && !this.waitingForReady) {
@@ -386,12 +400,31 @@ class StockfishWorkerClient {
     };
     this.isSearching = true;
 
+    const wantLimitStrength = search.elo !== null;
+    if (this.currentLimitStrength !== wantLimitStrength) {
+      this.currentLimitStrength = wantLimitStrength;
+      this.worker.postMessage(
+        `setoption name UCI_LimitStrength value ${wantLimitStrength ? 'true' : 'false'}`
+      );
+    }
+    if (wantLimitStrength && search.elo !== null) {
+      const clampedElo = Math.max(1320, Math.min(3190, Math.round(search.elo)));
+      if (this.currentElo !== clampedElo) {
+        this.currentElo = clampedElo;
+        this.worker.postMessage(`setoption name UCI_Elo value ${clampedElo}`);
+      }
+    }
+
     if (this.currentMultiPv !== search.multiPv) {
       this.currentMultiPv = search.multiPv;
       this.worker.postMessage(`setoption name MultiPV value ${search.multiPv}`);
     }
     this.worker.postMessage(`position fen ${search.fen}`);
-    this.worker.postMessage(`go depth ${search.depth}`);
+    if (search.moveTimeMs && search.moveTimeMs > 0) {
+      this.worker.postMessage(`go movetime ${Math.round(search.moveTimeMs)}`);
+    } else {
+      this.worker.postMessage(`go depth ${search.depth}`);
+    }
   }
 
   private failActiveAndQueue(error: Error) {
@@ -408,10 +441,13 @@ class StockfishWorkerClient {
     this.waitingForReady = false;
   }
 
-  public async analyze(fen: string, options: StockfishAnalyzeOptions = {}): Promise<StockfishEvaluation> {
+  public async analyzeRaw(
+    fen: string,
+    options: StockfishAnalyzeOptions = {}
+  ): Promise<{ evaluation: StockfishEvaluation; bestMoveUci?: string }> {
     const chess = new Chess(fen);
     if (chess.isGameOver()) {
-      return buildStockfishEvaluation(fen, new Map(), 0);
+      return { evaluation: buildStockfishEvaluation(fen, new Map(), 0) };
     }
 
     if (options.signal?.aborted) {
@@ -421,13 +457,16 @@ class StockfishWorkerClient {
     await this.ensureWorker();
 
     const depth = Math.max(4, Math.min(20, options.depth ?? DEFAULT_DEPTH));
-    const multiPv = Math.max(1, Math.min(5, options.multiPv ?? DEFAULT_MULTIPV));
+    const elo = options.elo ?? null;
+    const multiPv = elo !== null ? 1 : Math.max(1, Math.min(5, options.multiPv ?? DEFAULT_MULTIPV));
 
-    return new Promise<StockfishEvaluation>((resolve, reject) => {
+    return new Promise<{ evaluation: StockfishEvaluation; bestMoveUci?: string }>((resolve, reject) => {
       const search: PendingSearch = {
         fen,
         depth,
         multiPv,
+        elo,
+        moveTimeMs: options.moveTimeMs,
         signal: options.signal,
         onProgress: options.onProgress,
         resolve,
@@ -485,6 +524,9 @@ class StockfishWorkerClient {
       this.worker = null;
     }
     this.readyPromise = null;
+    this.currentMultiPv = 1;
+    this.currentLimitStrength = false;
+    this.currentElo = 1320;
   }
 }
 
@@ -499,11 +541,53 @@ const sharedClient = new StockfishWorkerClient();
 /**
  * Evaluates a FEN position using the Stockfish 19 WASM Web Worker.
  */
-export function analyzeWithStockfish(
+export async function analyzeWithStockfish(
   fen: string,
   options?: StockfishAnalyzeOptions
 ): Promise<StockfishEvaluation> {
-  return sharedClient.analyze(fen, options);
+  const { evaluation } = await sharedClient.analyzeRaw(fen, options);
+  return evaluation;
+}
+
+/**
+ * Picks a move for Stockfish to play at an optional target ELO (1320–3190).
+ */
+export async function pickStockfishMove(
+  fen: string,
+  options: { elo?: number | null; moveTimeMs?: number; depth?: number; signal?: AbortSignal } = {}
+): Promise<StockfishPickedMove | null> {
+  const { evaluation, bestMoveUci } = await sharedClient.analyzeRaw(fen, {
+    elo: options.elo ?? null,
+    moveTimeMs: options.moveTimeMs ?? 450,
+    depth: options.depth ?? 10,
+    multiPv: 1,
+    signal: options.signal,
+  });
+
+  if (bestMoveUci && bestMoveUci !== '(none)') {
+    const converted = convertUciMove(new Chess(fen), bestMoveUci);
+    if (converted) {
+      const promotion = bestMoveUci.length > 4 ? bestMoveUci.slice(4, 5).toLowerCase() : undefined;
+      return {
+        san: converted.san,
+        from: converted.from,
+        to: converted.to,
+        promotion,
+        evaluation,
+      };
+    }
+  }
+
+  if (evaluation.bestMoveSan && evaluation.bestMoveFrom && evaluation.bestMoveTo) {
+    return {
+      san: evaluation.bestMoveSan,
+      from: evaluation.bestMoveFrom,
+      to: evaluation.bestMoveTo,
+      evaluation,
+    };
+  }
+
+  return null;
 }
 
 /**
