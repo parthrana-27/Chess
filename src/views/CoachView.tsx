@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Chess } from 'chess.js';
-import { Brain, RotateCcw, Send, Square } from 'lucide-react';
+import { Brain, FlaskConical, RotateCcw, Send, Square } from 'lucide-react';
 import { OPENINGS } from '../chess/openings';
 import { formatMovesToPgn } from '../chess/evaluator';
 import { useStockfishEvaluation } from '../chess/useStockfishEvaluation';
+import { CoachEvalModal } from '../components/CoachEvalModal';
 import { CoachMessageContent } from '../components/CoachMessageContent';
 import { EngineAnalysisCard, type StockfishDepthOption } from '../components/EngineAnalysisCard';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
@@ -64,6 +65,7 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [emblemFailed, setEmblemFailed] = useState(false);
+  const [evalModalOpen, setEvalModalOpen] = useState(false);
   const [sfDepth, setSfDepth] = useState<StockfishDepthOption>(14);
   const streamAbortRef = useRef<AbortController | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -250,7 +252,18 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
             </p>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setEvalModalOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 transition-colors hover:border-emerald-500/60 hover:text-emerald-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:text-emerald-300"
+        >
+          <FlaskConical className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+          Coach Eval
+        </button>
       </div>
+
+      <CoachEvalModal open={evalModalOpen} onClose={() => setEvalModalOpen(false)} />
 
       <div className="grid items-start gap-6 lg:grid-cols-12">
         {/* Left: Grounded Interactive Board + Engine Readout */}

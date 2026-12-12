@@ -8,3 +8,4 @@ coverage/
 !.env.example
 .aistudio/
 firebase-applet-config.json
+eval-results/
