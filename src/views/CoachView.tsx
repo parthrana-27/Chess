@@ -8,6 +8,7 @@ import { CoachMessageContent } from '../components/CoachMessageContent';
 import { EngineAnalysisCard, type StockfishDepthOption } from '../components/EngineAnalysisCard';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
 import { useProgress } from '../context/ProgressContext';
+import { streamCoachExplanation } from '../lib/coachStream';
 import { cn, playChessSound } from '../lib/utils';
 
 export interface CoachPositionContext {
@@ -162,12 +163,8 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
     streamAbortRef.current = controller;
 
     try {
-      const res = await fetch('/api/coach', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          stream: true,
+      await streamCoachExplanation(
+        {
           question: trimmed,
           fen,
           openingName: customOpeningTitle ?? activeOpening.name,
@@ -182,80 +179,21 @@ export const CoachView: React.FC<CoachViewProps> = ({ initialContext }) => {
             (line) => `#${line.multipv} [${line.scoreLabel}] ${line.pv.join(' ')}`
           ),
           history: historyPayload,
-        }),
-      });
-
-      if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errData.error || 'The AI Coach could not respond right now.');
-      }
-
-      const contentType = res.headers.get('content-type') ?? '';
-      if (!contentType.includes('text/event-stream') || !res.body) {
-        const data = (await res.json()) as { answer?: string; error?: string };
-        if (!data.answer) {
-          throw new Error(data.error || 'The AI Coach could not respond right now.');
-        }
-        setMessages((prev) =>
-          prev.map((m) => (m.id === coachId ? { ...m, text: data.answer!, streaming: false } : m))
-        );
-        return;
-      }
-
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
-
-      const applyEvent = (rawFrame: string) => {
-        for (const line of rawFrame.split('\n')) {
-          if (!line.startsWith('data: ')) continue;
-          const jsonStr = line.slice(6).trim();
-          if (!jsonStr) continue;
-          const evt = JSON.parse(jsonStr) as {
-            type: 'meta' | 'delta' | 'done' | 'error';
-            text?: string;
-            error?: string;
-            engineName?: string;
-            engineDepth?: number;
-          };
-
-          if (evt.type === 'meta') {
-            const label = evt.engineName
-              ? `${evt.engineName}${evt.engineDepth ? ` · d${evt.engineDepth}` : ''}`
-              : undefined;
-            if (label) {
-              setMessages((prev) =>
-                prev.map((m) => (m.id === coachId ? { ...m, engineMeta: label } : m))
-              );
-            }
-          } else if (evt.type === 'delta' && evt.text) {
+        },
+        {
+          onMeta: (label) => {
             setMessages((prev) =>
-              prev.map((m) => (m.id === coachId ? { ...m, text: m.text + evt.text } : m))
+              prev.map((m) => (m.id === coachId ? { ...m, engineMeta: label } : m))
             );
-          } else if (evt.type === 'error') {
-            throw new Error(evt.error || 'Unable to reach AI Coach.');
-          } else if (evt.type === 'done') {
+          },
+          onDelta: (delta) => {
             setMessages((prev) =>
-              prev.map((m) => (m.id === coachId ? { ...m, streaming: false } : m))
+              prev.map((m) => (m.id === coachId ? { ...m, text: m.text + delta } : m))
             );
-          }
-        }
-      };
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const frames = buffer.split('\n\n');
-        buffer = frames.pop() ?? '';
-        for (const frame of frames) {
-          applyEvent(frame);
-        }
-      }
-
-      if (buffer.trim()) {
-        applyEvent(buffer);
-      }
+          },
+        },
+        controller.signal
+      );
 
       setMessages((prev) =>
         prev.map((m) => (m.id === coachId ? { ...m, streaming: false } : m))

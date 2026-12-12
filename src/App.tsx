@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Compass,
   Crown,
+  FileSearch,
   Keyboard,
   LayoutDashboard,
   LogIn,
@@ -29,6 +30,7 @@ import { WorkspaceView } from './views/WorkspaceView';
 import { TrainingView } from './views/TrainingView';
 import { TrapsView } from './views/TrapsView';
 import { RepertoireView } from './views/RepertoireView';
+import { ReviewView } from './views/ReviewView';
 import { DashboardView } from './views/DashboardView';
 import { CoachView, type CoachPositionContext } from './views/CoachView';
 import { SettingsView } from './views/SettingsView';
@@ -40,6 +42,7 @@ const SIDEBAR_ITEMS: Array<{ id: AppView; label: string; icon: React.ComponentTy
   { id: 'training', label: 'Training Arena', icon: Swords },
   { id: 'traps', label: 'Opening Traps', icon: ShieldAlert },
   { id: 'repertoire', label: 'My Repertoire', icon: BookMarked },
+  { id: 'review', label: 'Game Review', icon: FileSearch },
   { id: 'coach', label: 'AI Coach', icon: Brain },
   { id: 'statistics', label: 'Statistics', icon: BarChart3 },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -116,6 +119,7 @@ export default function App() {
         if (key === 't') setView('training');
         if (key === 'd') setView('overview');
         if (key === 'r') setView('repertoire');
+        if (key === 'v') setView('review');
         if (key === 'c') setView('coach');
       }
     };
@@ -556,6 +560,7 @@ export default function App() {
               onOpenOpening={(op) => handleSelectOpening(op, 'workspace')}
             />
           )}
+          {view === 'review' && <ReviewView onAskCoach={handleAskCoach} />}
           {view === 'coach' && <CoachView initialContext={coachContext} />}
           {view === 'settings' && <SettingsView />}
         </main>
@@ -591,6 +596,7 @@ export default function App() {
                 ['G then T', 'Go to Training Arena'],
                 ['G then D', 'Go to Dashboard Overview'],
                 ['G then R', 'Go to My Repertoire'],
+                ['G then V', 'Go to PGN Game Review'],
                 ['G then C', 'Go to AI Chess Coach'],
               ].map(([k, desc]) => (
                 <div

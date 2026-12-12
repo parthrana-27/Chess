@@ -298,7 +298,10 @@ export function getFenFromMoves(moves: string[]): string {
 }
 
 // Parse PGN string into validated SAN move array
-export function parsePgnMoves(pgn: string): { ok: true; moves: string[]; pgn: string } | { ok: false; error: string } {
+export function parsePgnMoves(
+  pgn: string,
+  maxMoves = 60
+): { ok: true; moves: string[]; pgn: string } | { ok: false; error: string } {
   const trimmed = pgn.trim();
   if (!trimmed) {
     return { ok: false, error: 'Please paste a PGN or move sequence.' };
@@ -310,10 +313,11 @@ export function parsePgnMoves(pgn: string): { ok: true; moves: string[]; pgn: st
     if (history.length === 0) {
       return { ok: false, error: 'No legal moves were found in the PGN.' };
     }
+    const sliced = history.slice(0, maxMoves);
     return {
       ok: true,
-      moves: history.slice(0, 60),
-      pgn: formatMovesToPgn(history.slice(0, 60)),
+      moves: sliced,
+      pgn: formatMovesToPgn(sliced),
     };
   } catch {
     // Fallback: try tokenizing raw SAN moves like "1. e4 e5 2. Nf3 Nc6"
@@ -330,7 +334,7 @@ export function parsePgnMoves(pgn: string): { ok: true; moves: string[]; pgn: st
       if (tokens.length === 0) {
         return { ok: false, error: 'Could not find any moves in that input.' };
       }
-      for (const token of tokens.slice(0, 60)) {
+      for (const token of tokens.slice(0, maxMoves)) {
         chess.move(token);
       }
       const history = chess.history();

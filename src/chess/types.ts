@@ -12,6 +12,7 @@ export type AppView =
   | 'training'
   | 'traps'
   | 'repertoire'
+  | 'review'
   | 'coach'
   | 'statistics'
   | 'settings';
