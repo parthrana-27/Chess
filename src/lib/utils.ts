@@ -93,3 +93,30 @@ export function formatEvalScore(cp: number, mateIn: number | null): string {
   if (Math.abs(pawns) < 0.05) return '0.00';
   return `${pawns > 0 ? '+' : ''}${pawns.toFixed(2)}`;
 }
+
+export interface ThemeTransitionOrigin {
+  x: number;
+  y: number;
+}
+
+/**
+ * Resolves viewport coordinates for circular light/dark theme ripple transitions.
+ */
+export function getThemeTransitionOrigin(event: {
+  clientX: number;
+  clientY: number;
+  currentTarget: EventTarget | null;
+}): ThemeTransitionOrigin {
+  if (event.clientX > 0 || event.clientY > 0) {
+    return { x: event.clientX, y: event.clientY };
+  }
+  const el = event.currentTarget as HTMLElement | null;
+  if (el && typeof el.getBoundingClientRect === 'function') {
+    const rect = el.getBoundingClientRect();
+    return {
+      x: Math.round(rect.left + rect.width / 2),
+      y: Math.round(rect.top + rect.height / 2),
+    };
+  }
+  return { x: 0, y: 0 };
+}

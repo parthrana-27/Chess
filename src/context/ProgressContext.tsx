@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
@@ -39,7 +40,7 @@ import {
   formatMovesToPgn,
   updateSpacedRepetition,
 } from '../chess/evaluator';
-import { getTodayDateKey } from '../lib/utils';
+import { getTodayDateKey, type ThemeTransitionOrigin } from '../lib/utils';
 
 const STORAGE_KEY = 'openingiq_progress_v1';
 
@@ -307,7 +308,7 @@ interface ProgressContextValue {
   authReady: boolean;
   progress: UserProgressState;
   darkMode: boolean;
-  setDarkMode: (dark: boolean) => void;
+  setDarkMode: (dark: boolean, origin?: ThemeTransitionOrigin) => void;
   toggleBookmark: (openingId: string) => void;
   recordTrainingSession: (input: {
     openingId: string;
@@ -349,20 +350,101 @@ export const ProgressProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const saved = window.localStorage.getItem('openingiq_theme_v2');
     return saved ? saved === 'dark' : false;
   });
+  const themeFallbackTimerRef = useRef<number | null>(null);
 
-  const setDarkMode = useCallback((dark: boolean) => {
-    setDarkModeState(dark);
-    if (typeof document !== 'undefined') {
-      document.documentElement.classList.toggle('dark', dark);
-    }
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('openingiq_theme_v2', dark ? 'dark' : 'light');
-    }
+  const applyThemeClass = useCallback((dark: boolean) => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
   }, []);
 
+  const setDarkMode = useCallback(
+    (dark: boolean, origin?: ThemeTransitionOrigin) => {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem('openingiq_theme_v2', dark ? 'dark' : 'light');
+      }
+
+      if (typeof document === 'undefined' || typeof window === 'undefined') {
+        setDarkModeState(dark);
+        return;
+      }
+
+      const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (prefersReducedMotion) {
+        setDarkModeState(dark);
+        applyThemeClass(dark);
+        return;
+      }
+
+      const startViewTransition = (
+        document as Document & {
+          startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+        }
+      ).startViewTransition;
+
+      if (typeof startViewTransition === 'function') {
+        const x = origin?.x ?? Math.round(window.innerWidth - 64);
+        const y = origin?.y ?? 28;
+        const endRadius = Math.hypot(
+          Math.max(x, window.innerWidth - x),
+          Math.max(y, window.innerHeight - y)
+        );
+
+        const transition = startViewTransition.call(document, () => {
+          flushSync(() => {
+            setDarkModeState(dark);
+          });
+          applyThemeClass(dark);
+        });
+
+        transition.ready
+          .then(() => {
+            document.documentElement.animate(
+              {
+                clipPath: [
+                  `circle(0px at ${x}px ${y}px)`,
+                  `circle(${endRadius}px at ${x}px ${y}px)`,
+                ],
+              },
+              {
+                duration: 560,
+                easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                pseudoElement: '::view-transition-new(root)',
+              }
+            );
+          })
+          .catch(() => {
+            // View transition aborted or skipped; class state already updated
+          });
+        return;
+      }
+
+      // Smooth CSS color-morph fallback when View Transitions API is unavailable
+      if (themeFallbackTimerRef.current !== null) {
+        window.clearTimeout(themeFallbackTimerRef.current);
+      }
+      document.documentElement.classList.add('theme-transitioning');
+      setDarkModeState(dark);
+      applyThemeClass(dark);
+      themeFallbackTimerRef.current = window.setTimeout(() => {
+        document.documentElement.classList.remove('theme-transitioning');
+        themeFallbackTimerRef.current = null;
+      }, 520);
+    },
+    [applyThemeClass]
+  );
+
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-  }, [darkMode]);
+    applyThemeClass(darkMode);
+  }, [darkMode, applyThemeClass]);
+
+  useEffect(() => {
+    return () => {
+      if (themeFallbackTimerRef.current !== null) {
+        window.clearTimeout(themeFallbackTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     try {

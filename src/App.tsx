@@ -27,7 +27,7 @@ import type { AppView, OpeningData, RepertoireLine, SideColor } from './chess/ty
 import { useProgress } from './context/ProgressContext';
 import type { CoachPositionContext } from './views/CoachView';
 import type { ReviewGameRequest } from './views/ReviewView';
-import { cn } from './lib/utils';
+import { cn, getThemeTransitionOrigin } from './lib/utils';
 
 const LandingView = lazy(() =>
   import('./views/LandingView').then((m) => ({ default: m.LandingView }))
@@ -500,8 +500,8 @@ export default function App() {
             <button
               type="button"
               aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
-              onClick={() => setDarkMode(!darkMode)}
-              className="rounded-lg p-2 text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+              onClick={(e) => setDarkMode(!darkMode, getThemeTransitionOrigin(e))}
+              className="rounded-lg p-2 text-stone-500 transition-transform duration-300 hover:bg-stone-100 hover:text-stone-900 active:scale-90 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
             >
               {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-stone-600" />}
             </button>

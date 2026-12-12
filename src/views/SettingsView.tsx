@@ -4,7 +4,7 @@ import type { BoardTheme } from '../chess/types';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
 import { ChessComConnectCard } from '../components/ChessComConnectCard';
 import { useProgress } from '../context/ProgressContext';
-import { cn } from '../lib/utils';
+import { cn, getThemeTransitionOrigin } from '../lib/utils';
 
 const BOARD_THEMES: Array<{ id: BoardTheme; label: string; desc: string }> = [
   { id: 'obsidian', label: 'Midnight Obsidian', desc: 'Deep slate & midnight navy tournament contrast' },
@@ -116,8 +116,8 @@ export const SettingsView: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={() => setDarkMode(!darkMode)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 hover:border-stone-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              onClick={(e) => setDarkMode(!darkMode, getThemeTransitionOrigin(e))}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 transition-transform duration-300 hover:border-stone-400 active:scale-95 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
               {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-stone-700" />}
               {darkMode ? 'Light' : 'Dark'}
