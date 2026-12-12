@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Chess } from 'chess.js';
 import { motion } from 'motion/react';
 import {
@@ -23,7 +23,10 @@ import { OPENINGS, getOpeningOfTheDay } from '../chess/openings';
 import { formatMovesToPgn, getFenFromMoves } from '../chess/evaluator';
 import type { AppView, OpeningData } from '../chess/types';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
-import { Chess3DScene } from '../components/Chess3DScene';
+
+const Chess3DScene = lazy(() =>
+  import('../components/Chess3DScene').then((m) => ({ default: m.Chess3DScene }))
+);
 import { useProgress } from '../context/ProgressContext';
 import { cn, playChessSound } from '../lib/utils';
 
@@ -250,15 +253,23 @@ export const LandingView: React.FC<LandingViewProps> = ({ onNavigate, onSelectOp
 
                 {/* Live Three.js Interactive 3D Chessboard */}
                 <div className="relative h-[400px] sm:h-[430px] w-full flex-1">
-                  <Chess3DScene
-                    fen={heroFen}
-                    orientation={activeDemo.id === 'sicilian-defense' ? 'black' : 'white'}
-                    interactive
-                    lastMove={heroLastMove}
-                    onMove={handleHero3DMove}
-                    darkBackdrop={darkMode}
-                    className="h-full w-full"
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full w-full items-center justify-center rounded-xl border border-stone-200/80 bg-stone-100/70 text-xs font-medium text-stone-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+                        Loading 3D Chessboard...
+                      </div>
+                    }
+                  >
+                    <Chess3DScene
+                      fen={heroFen}
+                      orientation={activeDemo.id === 'sicilian-defense' ? 'black' : 'white'}
+                      interactive
+                      lastMove={heroLastMove}
+                      onMove={handleHero3DMove}
+                      darkBackdrop={darkMode}
+                      className="h-full w-full"
+                    />
+                  </Suspense>
                 </div>
 
                 {/* Playback & Notation Bar */}

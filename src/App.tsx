@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   BookMarked,
@@ -24,17 +24,45 @@ import {
 import { OPENINGS } from './chess/openings';
 import type { AppView, OpeningData, RepertoireLine, SideColor } from './chess/types';
 import { useProgress } from './context/ProgressContext';
-import { LandingView } from './views/LandingView';
-import { ExplorerView } from './views/ExplorerView';
-import { WorkspaceView } from './views/WorkspaceView';
-import { TrainingView } from './views/TrainingView';
-import { TrapsView } from './views/TrapsView';
-import { RepertoireView } from './views/RepertoireView';
-import { ReviewView } from './views/ReviewView';
-import { DashboardView } from './views/DashboardView';
-import { CoachView, type CoachPositionContext } from './views/CoachView';
-import { SettingsView } from './views/SettingsView';
+import type { CoachPositionContext } from './views/CoachView';
 import { cn } from './lib/utils';
+
+const LandingView = lazy(() =>
+  import('./views/LandingView').then((m) => ({ default: m.LandingView }))
+);
+const ExplorerView = lazy(() =>
+  import('./views/ExplorerView').then((m) => ({ default: m.ExplorerView }))
+);
+const WorkspaceView = lazy(() =>
+  import('./views/WorkspaceView').then((m) => ({ default: m.WorkspaceView }))
+);
+const TrainingView = lazy(() =>
+  import('./views/TrainingView').then((m) => ({ default: m.TrainingView }))
+);
+const TrapsView = lazy(() =>
+  import('./views/TrapsView').then((m) => ({ default: m.TrapsView }))
+);
+const RepertoireView = lazy(() =>
+  import('./views/RepertoireView').then((m) => ({ default: m.RepertoireView }))
+);
+const ReviewView = lazy(() =>
+  import('./views/ReviewView').then((m) => ({ default: m.ReviewView }))
+);
+const DashboardView = lazy(() =>
+  import('./views/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const CoachView = lazy(() =>
+  import('./views/CoachView').then((m) => ({ default: m.CoachView }))
+);
+const SettingsView = lazy(() =>
+  import('./views/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+
+const ViewFallback: React.FC = () => (
+  <div className="mx-auto flex min-h-[50vh] max-w-7xl items-center justify-center p-8 text-xs font-medium text-stone-500 dark:text-slate-400">
+    Loading workspace...
+  </div>
+);
 
 const SIDEBAR_ITEMS: Array<{ id: AppView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -223,7 +251,9 @@ export default function App() {
         </header>
 
         <main>
-          <LandingView onNavigate={setView} onSelectOpening={handleSelectOpening} />
+          <Suspense fallback={<ViewFallback />}>
+            <LandingView onNavigate={setView} onSelectOpening={handleSelectOpening} />
+          </Suspense>
         </main>
 
         <footer className="border-t border-stone-200/90 bg-white py-8 dark:border-slate-800/80 dark:bg-[#0D1016]">
@@ -519,50 +549,52 @@ export default function App() {
 
         {/* Active View Content */}
         <main className="flex-1">
-          {view === 'overview' && (
-            <DashboardView
-              mode="overview"
-              onSelectOpening={handleSelectOpening}
-              onNavigateTraining={() => setView('training')}
-            />
-          )}
-          {view === 'statistics' && (
-            <DashboardView
-              mode="statistics"
-              onSelectOpening={handleSelectOpening}
-              onNavigateTraining={() => setView('training')}
-            />
-          )}
-          {view === 'explorer' && (
-            <ExplorerView onSelectOpening={handleSelectOpening} />
-          )}
-          {view === 'workspace' && (
-            <WorkspaceView
-              opening={activeOpening}
-              onSelectOpening={(op) => setActiveOpening(op)}
-              onTrainOpening={(op) => handleSelectOpening(op, 'training')}
-              onAskCoach={handleAskCoach}
-            />
-          )}
-          {view === 'training' && (
-            <TrainingView
-              key={`${activeOpening.id}-${trainingCustom.key}`}
-              initialOpening={activeOpening}
-              initialMoves={trainingCustom.moves}
-              initialColor={trainingCustom.color}
-              initialLabel={trainingCustom.label}
-            />
-          )}
-          {view === 'traps' && <TrapsView />}
-          {view === 'repertoire' && (
-            <RepertoireView
-              onTrainCustomLine={handleTrainCustomLine}
-              onOpenOpening={(op) => handleSelectOpening(op, 'workspace')}
-            />
-          )}
-          {view === 'review' && <ReviewView onAskCoach={handleAskCoach} />}
-          {view === 'coach' && <CoachView initialContext={coachContext} />}
-          {view === 'settings' && <SettingsView />}
+          <Suspense fallback={<ViewFallback />}>
+            {view === 'overview' && (
+              <DashboardView
+                mode="overview"
+                onSelectOpening={handleSelectOpening}
+                onNavigateTraining={() => setView('training')}
+              />
+            )}
+            {view === 'statistics' && (
+              <DashboardView
+                mode="statistics"
+                onSelectOpening={handleSelectOpening}
+                onNavigateTraining={() => setView('training')}
+              />
+            )}
+            {view === 'explorer' && (
+              <ExplorerView onSelectOpening={handleSelectOpening} />
+            )}
+            {view === 'workspace' && (
+              <WorkspaceView
+                opening={activeOpening}
+                onSelectOpening={(op) => setActiveOpening(op)}
+                onTrainOpening={(op) => handleSelectOpening(op, 'training')}
+                onAskCoach={handleAskCoach}
+              />
+            )}
+            {view === 'training' && (
+              <TrainingView
+                key={`${activeOpening.id}-${trainingCustom.key}`}
+                initialOpening={activeOpening}
+                initialMoves={trainingCustom.moves}
+                initialColor={trainingCustom.color}
+                initialLabel={trainingCustom.label}
+              />
+            )}
+            {view === 'traps' && <TrapsView />}
+            {view === 'repertoire' && (
+              <RepertoireView
+                onTrainCustomLine={handleTrainCustomLine}
+                onOpenOpening={(op) => handleSelectOpening(op, 'workspace')}
+              />
+            )}
+            {view === 'review' && <ReviewView onAskCoach={handleAskCoach} />}
+            {view === 'coach' && <CoachView initialContext={coachContext} />}
+            {view === 'settings' && <SettingsView />}
+          </Suspense>
         </main>
       </div>
 

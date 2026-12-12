@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Chess } from 'chess.js';
 import {
   AlertTriangle,
@@ -30,7 +30,10 @@ import { useStockfishEvaluation } from '../chess/useStockfishEvaluation';
 import type { BoardArrow, MoveNode, OpeningData, SideColor } from '../chess/types';
 import { EngineAnalysisCard, type StockfishDepthOption } from '../components/EngineAnalysisCard';
 import { InteractiveChessboard } from '../components/InteractiveChessboard';
-import { Chess3DScene } from '../components/Chess3DScene';
+
+const Chess3DScene = lazy(() =>
+  import('../components/Chess3DScene').then((m) => ({ default: m.Chess3DScene }))
+);
 import { useProgress } from '../context/ProgressContext';
 import { cn, formatEvalScore, playChessSound } from '../lib/utils';
 
@@ -527,15 +530,23 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
             <div className="flex-1">
               {boardMode === '3d' ? (
                 <div className="aspect-square w-full">
-                  <Chess3DScene
-                    fen={fen}
-                    orientation={orientation}
-                    interactive
-                    lastMove={lastMove}
-                    onMove={handleBoardMove}
-                    darkBackdrop={darkMode}
-                    className="h-full w-full"
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full w-full items-center justify-center rounded-xl border border-stone-200/80 bg-stone-100/70 text-xs font-medium text-stone-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+                        Loading 3D Chessboard...
+                      </div>
+                    }
+                  >
+                    <Chess3DScene
+                      fen={fen}
+                      orientation={orientation}
+                      interactive
+                      lastMove={lastMove}
+                      onMove={handleBoardMove}
+                      darkBackdrop={darkMode}
+                      className="h-full w-full"
+                    />
+                  </Suspense>
                 </div>
               ) : (
                 <InteractiveChessboard
